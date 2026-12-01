@@ -32,6 +32,11 @@ dev = [
     "types-pyyaml>=6.0.12",
 ]
 
+# The ansible tree at the root is an ob-builder output, kept in .gitignore;
+# both roles ship an ob_sudo_sso.py, which mypy reports as a duplicate module.
+[tool.mypy]
+exclude = ['(^|/)ansible/']
+
 [[tool.mypy.overrides]]
 module = ["libvirt.*"]
 follow_untyped_imports = true
