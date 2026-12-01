@@ -23,8 +23,9 @@ On top of what the lab needs ([Pre-requisites](../README.md#pre-requisites)):
 
 * `ob-builder`, from the `open-bastion-builder` package, and
   `ansible-playbook` in the `PATH`;
-* Docker, with the `yadd/lemonldap-ng-full:exp` image pulled: the portal runs
-  in its own compose project;
+* Docker, with the `yadd/lemonldap-ng-full:exp` and `openbao/openbao` images
+  pulled: the portal, and the OpenBao it signs with when a feature asks for
+  it, run in their own compose project;
 * the `/etc/hosts` line the portal answers to, since `ob-builder` reads the SSO
   metadata, the SSH CA key and the revocation list from it by name:
 
@@ -49,6 +50,22 @@ working directory and deployed to the `maintainer` account of the machines,
 so nothing here depends on the keys of whoever runs them. The
 `authorized_keys` of the lab configuration are deployed as well, to be able
 to look at the machines during a run.
+
+A feature can also run unreleased plugin code. `OB_PLUGINS` names the
+`plugins/` directory to take it from — a PR worktree, typically — and the
+portal mounts that plugin's files over the copies the image installs, sources
+and manager overrides alike:
+
+```bash
+OB_PLUGINS=/path/to/open-bastion/llng/plugins \
+  pytest open_bastion_tests/tests/test_openbao_signing.py
+```
+
+The overrides come along because the portal rebuilds its manager files when it
+starts, and a configuration attribute no override declares is dropped when a
+configuration is imported: without them, a mounted plugin starts with its new
+settings missing. Left unset, `OB_PLUGINS` changes nothing and the image's
+released plugins run, which is what the rest of the suite expects.
 
 ## What a run does
 

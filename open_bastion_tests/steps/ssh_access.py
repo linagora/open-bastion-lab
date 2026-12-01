@@ -25,6 +25,7 @@ from open_bastion_tests.support.deployment import (
 )
 from open_bastion_tests.support.ssh import (
     AUTHENTICATION_REFUSED,
+    CERTIFICATE_REFUSED,
     ChannelResult,
     Connection,
     FORWARDING_REFUSED,
@@ -1133,6 +1134,24 @@ def refusal_comes_from_the_account_stage(
     if ACCOUNT_REFUSED.search(connection.output) is None:
         pytest.fail(
             f"The machine did not refuse the account: {connection.describe()}",
+            pytrace=False,
+        )
+
+
+@then("the refusal comes from the certificate request")
+def refusal_comes_from_the_certificate_request(connection: HopResult) -> None:
+    """The portal never issued a certificate, so no backend saw the hop.
+
+    ob-ssh mints before it connects: when the signing step fails, the hop
+    fails on the portal and the message says so. A backend that turns the
+    certificate down fails later, on the session it opened, and the two
+    must not be read as the same answer.
+
+    """
+    if CERTIFICATE_REFUSED not in connection.output:
+        pytest.fail(
+            f"the portal did not refuse to issue a certificate: "
+            f"{connection.describe()}",
             pytrace=False,
         )
 

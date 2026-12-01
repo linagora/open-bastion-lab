@@ -18,6 +18,33 @@ services:
       - sessions-data:/var/lib/lemonldap-ng/sessions
       - psessions-data:/var/lib/lemonldap-ng/psessions
 
+  # Holds the SSH CA private key when the portal signs with sshCaSigner =
+  # openbao. Dev mode keeps everything in memory, so the AppRole the tests
+  # create disappears with the process: the scenarios pause this container
+  # rather than stop it, and what it holds outlives the scenario that took it
+  # away. The root token is the dev-mode one the tests provision with; it is
+  # never the one the portal uses, which signs with an AppRole limited to
+  # ssh/sign/<role>.
+  openbao:
+    image: openbao/openbao:latest
+    # Only the features that sign through OpenBao bring it up: the suite's
+    # `up` leaves the profile off, so the other runs do not pay for the
+    # container or need its image.
+    profiles: ["openbao"]
+    command: ["server", "-dev", "-dev-root-token-id=lab-openbao"]
+    environment:
+      - BAO_DEV_ROOT_TOKEN_ID=lab-openbao
+      - BAO_TOKEN=lab-openbao
+      # The dev server listens in clear; the CLI would otherwise speak TLS.
+      - BAO_ADDR=http://127.0.0.1:8200
+    cap_add:
+      - IPC_LOCK
+    healthcheck:
+      test: ["CMD", "bao", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
 volumes:
   etc-data:
   conf-data:

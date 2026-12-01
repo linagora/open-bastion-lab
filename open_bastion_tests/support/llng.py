@@ -24,6 +24,11 @@ from open_bastion_tests.support import command
 
 LOGGER = logging.getLogger(__name__)
 
+# Profiles the compose project defines. `docker compose down` only removes
+# what the profiles it is given name, so a service started behind one survives
+# the teardown unless every profile is listed here.
+COMPOSE_PROFILES = ("openbao",)
+
 PORTAL_URL = "http://auth.example.com"
 CONTAINER = "llng"
 CONTAINER_CONF_DIR = "/var/lib/lemonldap-ng/conf"
@@ -88,6 +93,11 @@ class Llng:
     config_file: Path | None = None
     config_number: int | None = None
     sessions: dict[str, Session | None] = field(default_factory=dict)
+    # Unreleased plugin code to mount over the image's copy, one file per
+    # mount. Compose merges it only because it is named with -f, the base
+    # file being named too: a file discovered by its default name is what a
+    # single -f would silently drop.
+    override: Path | None = None
 
     def session(self, user: str) -> Session | None:
         """The session of a user, opened at most once.
@@ -155,6 +165,25 @@ class Llng:
         self._exec(
             "install", "-d", "-o", "www-data", "-g", "www-data", CONTAINER_SSH_DIR
         )
+        if self.override is not None:
+            self._rebuild_manager_files()
+
+    def _rebuild_manager_files(self) -> None:
+        """Declare the settings the mounted plugin overrides name.
+
+        A configuration attribute no manager override declares is dropped
+        when the configuration is imported, and the files the loader reads
+        are built from the overrides installed in the image: without this
+        rebuild, a mounted plugin's new parameters vanish at import and it
+        starts as if they had never been set.
+
+        """
+        self._exec(
+            "sh",
+            "-c",
+            "export LLNG_DEFAULTCONFFILE=/etc/lemonldap-ng/lemonldap-ng.ini;"
+            " /usr/share/lemonldap-ng/bin/lemonldap-ng-store rebuild",
+        )
 
     def publish_revocation_list(self, krl: Path) -> None:
         """Serve the given KRL at /ssh/revoked.
@@ -180,6 +209,32 @@ class Llng:
         result = self._exec("sh", "-c", f"base64 -w0 {CONTAINER_KRL}")
         return base64.b64decode(result.stdout.strip())
 
+    def store_secret(self, path: str, secret: str, owner: str = "www-data") -> None:
+        """Leave a secret in the portal's container, readable by its workers.
+
+        The portal runs its workers as www-data, so a credential the
+        configuration only names has to belong to that account. 0600 and a
+        rewrite at each use, as an operator rotating a file would.
+
+        """
+        self._exec(
+            "sh",
+            "-c",
+            f"umask 077; mkdir -p '{path.rsplit('/', 1)[0]}' && cat > '{path}'"
+            f" && chown {owner} '{path}' && chmod 0600 '{path}'",
+            stdin=secret,
+        )
+
+    def read_file(self, path: str) -> str:
+        """What a file of the portal's container holds.
+
+        Read to settle what the container really runs — the plugin the
+        image installs or the one a mount put in its place — instead of
+        trusting the mount list.
+
+        """
+        return self._exec("cat", path).stdout
+
     def stop(self) -> None:
         """Stop the portal, keeping the configuration it holds.
 
@@ -195,7 +250,12 @@ class Llng:
         self._wait_for_portal()
 
     def down(self) -> None:
-        self._compose("down", "-v")
+        profiles = [
+            argument
+            for profile in COMPOSE_PROFILES
+            for argument in ("--profile", profile)
+        ]
+        self._compose(*profiles, "down", "-v")
 
     def reload(self) -> None:
         """Have every worker serve the configuration last imported.
@@ -448,9 +508,10 @@ class Llng:
     def _compose(
         self, *args: str, stdin: str | None = None
     ) -> subprocess.CompletedProcess[str]:
-        result = command.run(
-            ["docker", "compose", "-f", str(self.compose_file), *args], stdin=stdin
-        )
+        files = ["-f", str(self.compose_file)]
+        if self.override is not None:
+            files += ["-f", str(self.override)]
+        result = command.run(["docker", "compose", *files, *args], stdin=stdin)
         if result.returncode != 0:
             raise LlngError(
                 f"docker compose {' '.join(args)} failed:\n{result.stdout}\n{result.stderr}"

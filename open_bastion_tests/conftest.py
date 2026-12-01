@@ -21,7 +21,9 @@ free them: the state a failure came from is what one wants to look at.
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import json
 import logging
+import os
 import pytest
 import re
 import shutil
@@ -31,8 +33,9 @@ import urllib.request
 
 from open_bastion_tests.support import command
 from open_bastion_tests.support.fleet import Fleet, Labs, data
-from open_bastion_tests.support.llng import ADMIN_USER, Llng, Session
+from open_bastion_tests.support.llng import ADMIN_USER, COMPOSE_PROFILES, Llng, Session
 from open_bastion_tests.support.deployment import Administrator, apt_repository_url
+from open_bastion_tests.support.openbao import OpenBao
 from open_bastion_tests.support.ssh import ServiceAccount, User
 
 MAINTAINER_KEY_NAME = "id_ob_tests_maintainer"
@@ -40,6 +43,31 @@ MAINTAINER_KEY_NAME = "id_ob_tests_maintainer"
 PACKAGES_INDEX = "Packages"
 PACKAGES_PACKAGE = "Package: open-bastion"
 PACKAGES_TIMEOUT = 10.0
+
+# The plugin files a feature may need to run unreleased code, and where the
+# image installs them. One line per file: a directory mount over
+# Portal/Plugins would hide LLNG's own modules. The manager overrides come
+# along because they are what declares a plugin's settings: a configuration
+# attribute no override declares is dropped when the configuration is
+# imported, and the plugin then starts without it.
+PLUGIN_MOUNTS = (
+    (
+        "ssh-ca/lib/Lemonldap/NG/Portal/Plugins/SSHCA.pm",
+        "/usr/share/perl5/Lemonldap/NG/Portal/Plugins/SSHCA.pm",
+    ),
+    (
+        "ssh-ca/manager-overrides/ssh-ca.json",
+        "/etc/lemonldap-ng/manager-overrides.d/ssh-ca.json",
+    ),
+    (
+        "pam-access/lib/Lemonldap/NG/Portal/Plugins/PamAccess.pm",
+        "/usr/share/perl5/Lemonldap/NG/Portal/Plugins/PamAccess.pm",
+    ),
+    (
+        "pam-access/manager-overrides/pam-access.json",
+        "/etc/lemonldap-ng/manager-overrides.d/pam-access.json",
+    ),
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -188,6 +216,55 @@ def labs(
             fleet.delete()
 
 
+def plugin_override(work_dir: Path) -> Path | None:
+    """The mounts that run unreleased plugin code in the portal, if asked for.
+
+    OB_PLUGINS names the plugins/ directory to take the code from: a PR
+    worktree while a change is under test, nothing otherwise — the image's
+    own copies then stand, which is what the suite runs by default.
+
+    """
+    plugins = os.environ.get("OB_PLUGINS")
+    if not plugins:
+        return None
+
+    root = Path(plugins).expanduser().resolve()
+    mounts = []
+    for relative, destination in PLUGIN_MOUNTS:
+        source = root / relative
+        if not source.is_file():
+            pytest.fail(
+                f"OB_PLUGINS points at {root}, which has no {relative}",
+                pytrace=False,
+            )
+        mounts.append(f"      - {source}:{destination}:ro")
+
+    override = work_dir / "docker-compose.override.yml"
+    override.write_text(
+        "# Written by the tests: the plugin files OB_PLUGINS names, mounted\n"
+        "# over the copies the image installs them as.\n"
+        "services:\n"
+        "  llng:\n"
+        "    volumes:\n" + "\n".join(mounts) + "\n"
+    )
+    LOGGER.info("The portal runs the plugins of %s", root)
+    return override
+
+
+def compose_down_command(llng: Llng) -> str:
+    """The command that frees the portal's project, override and profiles in.
+
+    A service started behind a compose profile is only removed when `down`
+    is given that profile, so the command names them all.
+
+    """
+    files = f"-f {llng.compose_file}"
+    if llng.override is not None:
+        files += f" -f {llng.override}"
+    profiles = " ".join(f"--profile {profile}" for profile in COMPOSE_PROFILES)
+    return f"docker compose {files} {profiles} down -v"
+
+
 @pytest.fixture(scope="session")
 def llng(request: pytest.FixtureRequest, work_dir: Path) -> Iterator[Llng]:
     """The portal, running in its own compose project for the whole session.
@@ -195,13 +272,13 @@ def llng(request: pytest.FixtureRequest, work_dir: Path) -> Iterator[Llng]:
     A run that failed leaves it up for inspection.
 
     """
-    llng = Llng(data("llng/docker-compose.yml"))
+    llng = Llng(data("llng/docker-compose.yml"), override=plugin_override(work_dir))
     running = llng.running()
     if running:
         pytest.fail(
             f"The LLNG compose project is already running ({', '.join(running)}): "
             f"clean the environment up with\n"
-            f"  docker compose -f {llng.compose_file} down -v",
+            f"  {compose_down_command(llng)}",
             pytrace=False,
         )
 
@@ -209,9 +286,39 @@ def llng(request: pytest.FixtureRequest, work_dir: Path) -> Iterator[Llng]:
     yield llng
     llng.save_logs(work_dir / "llng.log")
     if request.session.testsfailed:
-        _keep_lab(request, f"docker compose -f {llng.compose_file} down -v")
+        _keep_lab(request, compose_down_command(llng))
     else:
         llng.down()
+
+
+@pytest.fixture(scope="session")
+def openbao(llng: Llng) -> OpenBao:
+    """The OpenBao of the portal's compose project, started for the session.
+
+    It runs for the whole session, as the portal does: the AppRole the
+    scenarios sign with is provisioned once, and dev mode keeps it only as
+    long as the process. It sits behind a compose profile, so only a feature
+    asking for this fixture brings it up.
+
+    """
+    openbao = OpenBao(llng.compose_file)
+    openbao.up()
+    return openbao
+
+
+@pytest.fixture
+def openbao_paused(openbao: OpenBao) -> Iterator[None]:
+    """Freeze OpenBao for the rest of the scenario, and resume it.
+
+    Paused, not stopped: dev mode holds the engine and the AppRole in
+    memory, and a stopped process would come back without them. A paused
+    one accepts connections and never answers, which is what a portal
+    worker blocking on its timeout sees.
+
+    """
+    openbao.pause()
+    yield
+    openbao.resume()
 
 
 @pytest.fixture
