@@ -18,6 +18,28 @@ services:
       - sessions-data:/var/lib/lemonldap-ng/sessions
       - psessions-data:/var/lib/lemonldap-ng/psessions
 
+  openbao:
+    image: openbao/openbao:latest
+    # Holds the SSH CA private key the portal signs with. Off by default:
+    # `docker compose --profile openbao up -d openbao`. The root token is
+    # the one of a dev server, and the portal gets an AppRole instead.
+    profiles: ["openbao"]
+    command: ["server", "-dev", "-dev-root-token-id=lab-openbao"]
+    environment:
+      - BAO_DEV_ROOT_TOKEN_ID=lab-openbao
+      - BAO_TOKEN=lab-openbao
+      # The dev server listens in clear; the CLI would otherwise speak TLS.
+      - BAO_ADDR=http://127.0.0.1:8200
+    cap_add:
+      - IPC_LOCK
+    ports:
+      - "127.0.0.1:8200:8200"
+    healthcheck:
+      test: ["CMD", "bao", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
 volumes:
   etc-data:
   conf-data:
