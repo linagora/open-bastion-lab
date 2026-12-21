@@ -154,6 +154,49 @@ class HopResult:
 
 
 @dataclass
+class SessionChecks:
+    """Checks a single session ran one after the other, each with its marker.
+
+    The exit status of the session is the last command's, and neither ob-ssh
+    nor ls separates a refusal from a broken fleet by it, so which check
+    failed is read from the output rather than from the status.
+
+    """
+
+    user: str
+    subject: str
+    pause: int
+    markers: tuple[str, ...]
+    returncode: int
+    stdout: str
+    stderr: str
+    log: Path
+
+    @property
+    def output(self) -> str:
+        """What the session printed, whichever stream it printed it on."""
+        return self.stdout + self.stderr
+
+    @property
+    def succeeded(self) -> bool:
+        """True when every check of the session printed its marker."""
+        return all(f"{marker}-ok" in self.output for marker in self.markers)
+
+    def describe(self) -> str:
+        failed = [
+            f"{marker}-failed"
+            for marker in self.markers
+            if f"{marker}-ok" not in self.output
+        ]
+        return (
+            f"{self.subject} as {self.user}, {self.pause} s apart "
+            f"(ssh exit {self.returncode})"
+            + (f", {', '.join(failed)}" if failed else "")
+            + f"\n{self.stdout.strip()}\n{self.stderr.strip()}\nsee {self.log}"
+        )
+
+
+@dataclass
 class ChannelResult:
     """What a channel the bastion opened for a user did.
 
@@ -476,6 +519,42 @@ class User:
             bastion=bastion,
             backend=backend,
             reached_bastion=session.succeeded,
+            returncode=result.returncode,
+            stdout=result.stdout,
+            stderr=result.stderr,
+            log=log,
+        )
+
+    def hops_in_one_session(
+        self, bastion: str, backend: str, ssh_config: Path, pause: int
+    ) -> SessionChecks:
+        """Reach a backend twice from the one session opened on the bastion.
+
+        A user who works on a backend and then moves on keeps the session
+        they logged into: the second hop is made without a new login, and so
+        without whatever a login does for the account behind it — the
+        heartbeat keeping the cache entry fresh is what the scenario tests.
+
+        """
+        log = self.home / f"hop-{bastion}-{backend}-twice.log"
+        hop = f"ob-ssh {backend} 'true'"
+        markers = ("hop-1", "hop-2")
+        remote = f"; sleep {pause}; ".join(
+            f"{hop} && echo {marker}-ok || echo {marker}-failed" for marker in markers
+        )
+        result = self._run(bastion, ssh_config, remote, log)
+        LOGGER.debug(
+            "two hops to %s from %s as %s returned %s",
+            backend,
+            bastion,
+            self.name,
+            result.returncode,
+        )
+        return SessionChecks(
+            user=self.name,
+            subject=f"two hops to {backend} from {bastion}",
+            pause=pause,
+            markers=markers,
             returncode=result.returncode,
             stdout=result.stdout,
             stderr=result.stderr,

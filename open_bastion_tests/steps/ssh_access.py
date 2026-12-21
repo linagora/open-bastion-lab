@@ -3,6 +3,7 @@
 import re
 import shlex
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,7 @@ from open_bastion_tests.support.ssh import (
     FORWARDING_REFUSED,
     HopResult,
     ServiceAccount,
+    SessionChecks,
     SshResult,
     SudoResult,
     User,
@@ -39,6 +41,11 @@ from open_bastion_tests.support.ssh import (
 
 CA_KEY = "/etc/ssh/open-bastion_ca.pub"
 SESSIONS = "/var/lib/open-bastion/sessions"
+# Where the module that resolves the users of a host keeps its answers.
+NSS_CONFIG = "/etc/open-bastion/nss_openbastion.conf"
+# The timer that runs the heartbeat, and the drop-in that retimes it.
+HEARTBEAT_TIMER = "ob-heartbeat.timer"
+HEARTBEAT_OVERRIDE = "/etc/systemd/system/ob-heartbeat.timer.d/override.conf"
 # What the service a channel forwards to serves, and what it is started from.
 SERVICE_ROOT = "/srv/ob-lab-forwarding"
 
@@ -1168,6 +1175,210 @@ def refusal_comes_from_the_portal(connection: SudoResult) -> None:
     if ACCOUNT_MANAGEMENT_ERROR not in connection.output:
         pytest.fail(
             f"sudo did not fail on its account stage: {connection.describe()}",
+            pytrace=False,
+        )
+
+
+@when(
+    parsers.re(
+        r'user "?(?P<name>[\w.-]+)"? hops from "(?P<bastion>[\w.-]+)" '
+        r'to "(?P<backend>[\w.-]+)" twice in one session, (?P<pause>\d+) seconds apart'
+    ),
+    target_fixture="session_hops",
+)
+def user_hops_twice_in_one_session(
+    name: str,
+    bastion: str,
+    backend: str,
+    pause: str,
+    user_factory: Callable[[str], User],
+    user_ssh_config: Path,
+) -> SessionChecks:
+    """Hop twice without logging out of the bastion in between.
+
+    The second hop has no new login behind it, so nothing of what a login
+    does for the account happens again before it: the heartbeat's root
+    lookup is what keeps the entry alive, and the scenario shortens both the
+    lifetime and the interval to reach that in seconds.
+
+    """
+    return user_factory(name).hops_in_one_session(
+        bastion, backend, user_ssh_config, int(pause)
+    )
+
+
+@then("both hops succeed")
+def both_hops_succeed(session_hops: SessionChecks) -> None:
+    """Every hop of the session reached its backend.
+
+    ob-ssh mints a certificate through the portal for each hop, and resolves
+    the account it runs as before it can: a bastion that no longer answers
+    for that account fails the hop on its own, whatever the backend would
+    have said.
+
+    """
+    assert session_hops.succeeded, session_hops.describe()
+
+
+@dataclass(frozen=True)
+class NssCacheLifetime:
+    """What a host ran before a scenario shortened its cache lifetime."""
+
+    host: str
+    shipped: str
+
+
+@dataclass(frozen=True)
+class HeartbeatInterval:
+    """Where a scenario retimed the heartbeat, so the scenario puts it back."""
+
+    host: str
+
+
+@given(
+    parsers.re(
+        r'the administrator sets the NSS cache lifetime on "(?P<host>[\w.-]+)" '
+        r"to (?P<seconds>\d+) seconds"
+    ),
+    target_fixture="nss_cache_lifetime",
+)
+def administrator_sets_the_nss_cache_lifetime(
+    host: str, seconds: str, fleet: Fleet
+) -> NssCacheLifetime:
+    """Shorten how long the module keeps an answer before asking again.
+
+    Shortening the lifetime is how a scenario reaches the expiration in
+    seconds; the heartbeat is what renews the entry. The value the host runs
+    is returned so the scenario restores it.
+
+    """
+    machine = fleet.machine(host)
+    configured = fleet.read_as_root(machine, NSS_CONFIG)
+    shipped = re.search(r"^cache_ttl\s*=\s*(\d+)", configured, re.MULTILINE)
+    if not shipped:
+        pytest.fail(
+            f"{host} declares no cache_ttl in {NSS_CONFIG}:\n{configured}",
+            pytrace=False,
+        )
+    changed = fleet.run_as_root(
+        machine,
+        f"sed -i 's/^cache_ttl *=.*/cache_ttl = {seconds}/' {NSS_CONFIG}",
+    )
+    if not changed.succeeded:
+        pytest.fail(
+            f"Could not set the NSS cache lifetime on {host}: {changed.describe()}",
+            pytrace=False,
+        )
+    if f"cache_ttl = {seconds}" not in fleet.read_as_root(machine, NSS_CONFIG):
+        pytest.fail(
+            f"{host} does not run a {seconds} s NSS cache lifetime:\n"
+            f"{fleet.read_as_root(machine, NSS_CONFIG)}",
+            pytrace=False,
+        )
+    return NssCacheLifetime(host=host, shipped=shipped.group(1))
+
+
+@given(
+    parsers.re(
+        r'the administrator restores the NSS cache lifetime on "(?P<host>[\w.-]+)"'
+    )
+)
+def administrator_restores_the_nss_cache_lifetime(
+    host: str, fleet: Fleet, nss_cache_lifetime: NssCacheLifetime
+) -> None:
+    """Put back the cache lifetime the host ran before the scenario."""
+    machine = fleet.machine(host)
+    restored = fleet.run_as_root(
+        machine,
+        f"sed -i 's/^cache_ttl *=.*/cache_ttl = {nss_cache_lifetime.shipped}/' "
+        f"{NSS_CONFIG}",
+    )
+    if not restored.succeeded:
+        pytest.fail(
+            f"Could not restore the NSS cache lifetime on {host}: "
+            f"{restored.describe()}",
+            pytrace=False,
+        )
+    if f"cache_ttl = {nss_cache_lifetime.shipped}" not in fleet.read_as_root(
+        machine, NSS_CONFIG
+    ):
+        pytest.fail(
+            f"{host} does not run its {nss_cache_lifetime.shipped} s NSS cache "
+            f"lifetime again:\n{fleet.read_as_root(machine, NSS_CONFIG)}",
+            pytrace=False,
+        )
+
+
+@given(
+    parsers.re(
+        r'the administrator sets the heartbeat interval on "(?P<host>[\w.-]+)" '
+        r"to (?P<seconds>\d+) seconds"
+    ),
+    target_fixture="heartbeat_interval",
+)
+def administrator_sets_the_heartbeat_interval(
+    host: str, seconds: str, fleet: Fleet
+) -> HeartbeatInterval:
+    """Make the heartbeat run more often than the deployment's five minutes.
+
+    The heartbeat is the root lookup that renews the cache of the session
+    users, so a scenario that shortens the cache lifetime shortens this
+    interval with it and keeps the ratio the deployment ships.
+
+    """
+    machine = fleet.machine(host)
+    changed = fleet.run_as_root(
+        machine,
+        f"mkdir -p {Path(HEARTBEAT_OVERRIDE).parent}\n"
+        "printf '%s\\n' '[Timer]' "
+        f"'OnUnitActiveSec={seconds}s' 'RandomizedDelaySec=0' 'AccuracySec=1s' "
+        f"> {HEARTBEAT_OVERRIDE}\n"
+        "systemctl daemon-reload\n"
+        f"systemctl restart {HEARTBEAT_TIMER}\n",
+    )
+    if not changed.succeeded:
+        pytest.fail(
+            f"Could not retime the heartbeat on {host}: {changed.describe()}",
+            pytrace=False,
+        )
+    if f"OnUnitActiveSec={seconds}s" not in fleet.read_as_root(
+        machine, HEARTBEAT_OVERRIDE
+    ):
+        pytest.fail(
+            f"{host} does not run a {seconds} s heartbeat interval:\n"
+            f"{fleet.read_as_root(machine, HEARTBEAT_OVERRIDE)}",
+            pytrace=False,
+        )
+    active = fleet.run_as_root(machine, f"systemctl is-active {HEARTBEAT_TIMER}")
+    if not active.succeeded:
+        pytest.fail(
+            f"The heartbeat timer of {host} is not active: {active.describe()}",
+            pytrace=False,
+        )
+    return HeartbeatInterval(host=host)
+
+
+@given(
+    parsers.re(
+        r'the administrator restores the heartbeat interval on "(?P<host>[\w.-]+)"'
+    )
+)
+def administrator_restores_the_heartbeat_interval(
+    host: str, fleet: Fleet, heartbeat_interval: HeartbeatInterval
+) -> None:
+    """Put the heartbeat timer back on the deployment's own interval."""
+    machine = fleet.machine(host)
+    restored = fleet.run_as_root(
+        machine,
+        f"rm -f {HEARTBEAT_OVERRIDE}\n"
+        "systemctl daemon-reload\n"
+        f"systemctl restart {HEARTBEAT_TIMER}\n"
+        f"test ! -e {HEARTBEAT_OVERRIDE} && systemctl is-active {HEARTBEAT_TIMER}",
+    )
+    if not restored.succeeded:
+        pytest.fail(
+            f"Could not restore the heartbeat interval on {host}: "
+            f"{restored.describe()}",
             pytrace=False,
         )
 

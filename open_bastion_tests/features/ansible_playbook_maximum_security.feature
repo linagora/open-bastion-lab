@@ -46,6 +46,23 @@ Feature: Ansible playbook for maximum security
       | rtyler | success |
       | msmith | success |
 
+  Scenario: An SSO user can hop again later in the same session
+    # A login writes the account into the cache the module resolves it from,
+    # and the session's own processes cannot renew it: the portal needs the
+    # root-only server token. The heartbeat is that root lookup, and past half
+    # the entry's life the module asks the portal again instead of letting it
+    # expire, so the session keeps its account. The lifetime and the heartbeat
+    # interval are shortened together, keeping the ratio the deployment ships,
+    # then restored before the assertion so a failing scenario leaves the
+    # fleet as it found it.
+    Given user "msmith" has signed its SSH public key
+    And the administrator sets the NSS cache lifetime on "bastion-1" to 30 seconds
+    And the administrator sets the heartbeat interval on "bastion-1" to 10 seconds
+    When user "msmith" hops from "bastion-1" to "backend-2" twice in one session, 35 seconds apart
+    Given the administrator restores the heartbeat interval on "bastion-1"
+    And the administrator restores the NSS cache lifetime on "bastion-1"
+    Then both hops succeed
+
   Scenario: Non-SSO users can't access the bastion
     # pshark copied its key before the machines are configured, while
     # it can still log in with the trivial password the fleet gives

@@ -15,6 +15,11 @@ def test_backend_access() -> None:
     pass
 
 
+@scenario(FEATURE, "An SSO user can hop again later in the same session")
+def test_hop_again_later_in_the_session() -> None:
+    pass
+
+
 @scenario(FEATURE, "Non-SSO users can't access the bastion")
 def test_local_account() -> None:
     pass
