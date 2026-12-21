@@ -835,7 +835,7 @@
    "sshCaMaxCertsPerUser": 100,
    "sshCaMinKeyBits": 2048,
    "sshCaPrincipalSources": "$uid",
-   "sshCaSignMaxPerHour": 20,
+   "sshCaSignMaxPerHour": 100,
    "statusQueueName": "llng_status",
    "stayConnected": 0,
    "stayConnectedCookieName": "llngconnection",
