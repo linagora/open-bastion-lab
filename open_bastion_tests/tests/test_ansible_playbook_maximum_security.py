@@ -20,6 +20,11 @@ def test_hop_again_later_in_the_session() -> None:
     pass
 
 
+@scenario(FEATURE, "An SSO user can resolve a home by name later in the same session")
+def test_home_by_name_later_in_the_session() -> None:
+    pass
+
+
 @scenario(FEATURE, "Non-SSO users can't access the bastion")
 def test_local_account() -> None:
     pass

@@ -1207,6 +1207,33 @@ def user_hops_twice_in_one_session(
     )
 
 
+@when(
+    parsers.re(
+        r'user "?(?P<name>[\w.-]+)"? resolves its home by name on '
+        r'"(?P<host>[\w.-]+)" twice in one session, (?P<pause>\d+) seconds apart'
+    ),
+    target_fixture="session_lookups",
+)
+def user_resolves_its_home_twice(
+    name: str,
+    host: str,
+    pause: str,
+    user_factory: Callable[[str], User],
+    user_ssh_config: Path,
+) -> SessionChecks:
+    """Expand ``~name`` twice from the same session on the host.
+
+    A shell expands ``~name`` with getpwnam(), in the process of the session:
+    nothing there can read the token of the portal, so the module can only
+    answer it from what the heartbeat refreshed, and the second expansion is
+    made with no new login behind it.
+
+    """
+    return user_factory(name).resolves_home_by_name_in_one_session(
+        host, user_ssh_config, int(pause)
+    )
+
+
 @then("both hops succeed")
 def both_hops_succeed(session_hops: SessionChecks) -> None:
     """Every hop of the session reached its backend.
@@ -1218,6 +1245,18 @@ def both_hops_succeed(session_hops: SessionChecks) -> None:
 
     """
     assert session_hops.succeeded, session_hops.describe()
+
+
+@then("both lookups succeed")
+def both_lookups_succeed(session_lookups: SessionChecks) -> None:
+    """Every expansion of the name gave the home of the user.
+
+    A name the cache no longer holds expands to nothing, and the shell then
+    passes the tilde through as written: the answer names the account, not
+    the directory, so the failure says the user does not exist.
+
+    """
+    assert session_lookups.succeeded, session_lookups.describe()
 
 
 @dataclass(frozen=True)

@@ -561,6 +561,41 @@ class User:
             log=log,
         )
 
+    def resolves_home_by_name_in_one_session(
+        self, host: str, ssh_config: Path, pause: int
+    ) -> SessionChecks:
+        """Resolve a name to its home twice from the one session on the host.
+
+        A shell expands ``~name`` with getpwnam(), in the process of the
+        session: nothing there can reach the portal, so the answer the
+        heartbeat refreshes is the only one it has.
+
+        """
+        log = self.home / f"home-by-name-{host}-twice.log"
+        lookup = f"ls -d ~{self.name}"
+        markers = ("home-1", "home-2")
+        remote = f"; sleep {pause}; ".join(
+            f"{lookup} && echo {marker}-ok || echo {marker}-failed"
+            for marker in markers
+        )
+        result = self._run(host, ssh_config, remote, log)
+        LOGGER.debug(
+            "two name lookups on %s as %s returned %s",
+            host,
+            self.name,
+            result.returncode,
+        )
+        return SessionChecks(
+            user=self.name,
+            subject=f"two lookups of the home of {self.name} on {host}",
+            pause=pause,
+            markers=markers,
+            returncode=result.returncode,
+            stdout=result.stdout,
+            stderr=result.stderr,
+            log=log,
+        )
+
     def sudo(self, host: str, token: str, ssh_config: Path) -> SudoResult:
         """Try to run sudo on the machine the user connects to."""
         return self._sudo(host, host, self._sudo_command(token), ssh_config)

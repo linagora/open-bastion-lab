@@ -63,6 +63,19 @@ Feature: Ansible playbook for maximum security
     And the administrator restores the NSS cache lifetime on "bastion-1"
     Then both hops succeed
 
+  Scenario: An SSO user can resolve a home by name later in the same session
+    # The same entry answers getpwnam(), which the shell of the session calls
+    # to expand ~name: nothing there can reach the portal, so the heartbeat's
+    # root lookup is what refreshes it past half its life, and the name keeps
+    # resolving.
+    Given user "msmith" has signed its SSH public key
+    And the administrator sets the NSS cache lifetime on "bastion-1" to 30 seconds
+    And the administrator sets the heartbeat interval on "bastion-1" to 10 seconds
+    When user "msmith" resolves its home by name on "bastion-1" twice in one session, 35 seconds apart
+    Given the administrator restores the heartbeat interval on "bastion-1"
+    And the administrator restores the NSS cache lifetime on "bastion-1"
+    Then both lookups succeed
+
   Scenario: Non-SSO users can't access the bastion
     # pshark copied its key before the machines are configured, while
     # it can still log in with the trivial password the fleet gives
