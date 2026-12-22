@@ -103,7 +103,7 @@ of the current repository.
 
 💡 In case port 8000 is already used, make sure to update the port in
 subsequent commands and configuration files, eg
-[examples/inventory.yml](./examples/inventory.yml).
+[examples/inventory-for-two-backends.yml](./examples/inventory-for-two-backends.yml).
 
 ## Automatic functional tests
 
@@ -121,7 +121,7 @@ pytest
 ⚠️ The tests take the lab over: they create the fleet, snapshot it, deploy
 open-bastion on it and delete it at the end, and they run their own LLNG
 container. Free the lab first (`ob-lab delete`, then `docker compose
--f open_bastion_tests/data/llng/docker-compose.yml down -v`) and see
+-f examples/llng/docker-compose.yml down -v`) and see
 [open_bastion_tests/README.md](./open_bastion_tests/README.md) for what they
 need, what they do and what they leave behind.
 
@@ -252,19 +252,19 @@ The LLNG provided by these demos have  the required plugins installed
 and are fully configured for different scenarios.
 
 For a bare LLNG, one can use
-[examples/docker-compose.yml](./examples/docker-compose.yml). Configuration ready to import are
-available in [examples/llng](./examples/llng).
+[examples/llng/docker-compose.yml](./examples/llng/docker-compose.yml). Configuration ready to import are
+available in [examples/llng/with-two-oidc-rp](./examples/llng/with-two-oidc-rp).
 
 ### OpenBao
 
 The SSH CA private key can live in OpenBao instead of the portal's
 configuration, the portal signing through its SSH secrets engine.
-[docker-compose.yml](./examples/docker-compose.yml) carries one next to the
+[docker-compose.yml](./examples/llng/docker-compose.yml) carries one next to the
 portal, behind the `openbao` profile; it listens on 127.0.0.1:8200, and the
 commands below run the `bao` CLI against it:
 
 ```bash
-docker compose -f examples/docker-compose.yml --profile openbao up -d --wait openbao
+docker compose -f examples/llng/docker-compose.yml --profile openbao up -d --wait openbao
 
 export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=lab-openbao
 bao secrets enable ssh
@@ -329,7 +329,7 @@ nothing on the hosts knows where the CA private key lives.
 ### Shell
 
 ```bash
-ob-builder --config ob-builder-local.yml \
+ob-builder --config ob-builder-max-security-manual-enrolment.yml \
            --output-shell shell
 
 scp shell/bootstrap-local-bastion.sh maintainer@192.168.122.2:/tmp
@@ -354,21 +354,21 @@ ssh-keyscan 192.168.122.2 192.168.122.66 192.168.122.67 >> ~/.ssh/known_hosts
 ```
 
 Update the value of the `public_key_file` key in
-[examples/ob-builder-local](./examples/ob-builder-local.yml) to the key used in the configuration file.
+[examples/ob-builder-max-security-manual-enrolment.yml](./examples/ob-builder-max-security-manual-enrolment.yml) to the key used in the configuration file.
 
 At the root of the lab repository:
 
 ```
 mkdir -p ansible; cd ansible
-ob-builder --config ../examples/ob-builder-local.yml --output-ansible .
+ob-builder --config ../examples/ob-builder-max-security-manual-enrolment.yml --output-ansible .
 ```
 
-Adapt the [examples/inventory.yml](./examples/inventory.yml) file to the LLNG configuration (it
+Adapt the [examples/inventory-for-two-backends.yml](./examples/inventory-for-two-backends.yml) file to the LLNG configuration (it
 makes the assumption of two OIDC RPs `pam-bastion` and `pam-access`). Play
 the playbook to install `open-bastion` and its requirements:
 
 ```bash
-ansible-playbook -i ../examples/inventory.yml site.yml
+ansible-playbook -i ../examples/inventory-for-two-backends.yml site.yml
 ```
 
 Then follow the instructions given by each of the following commands
@@ -386,18 +386,19 @@ ssh -t maintainer@192.168.122.67 \
 Then replay the playbook with the setup step enabled:
 
 ```bash
-ansible-playbook -i ../examples/inventory.yml site.yml  -e ob_auto_setup=true
+ansible-playbook -i ../examples/inventory-for-two-backends.yml site.yml  -e ob_auto_setup=true
 ```
 
-To auto-enroll, use the
-[examples/ob-builder-local-with-auto-enrolment.yml](examples/ob-builder-local-with-auto-enrolment.yml) configuration file,
-then retrieve a cookie for an admin and finally play the ansible
-playbook:
+To auto-enrol, use the
+[ob-builder-max-security-auto-enrolment.yml](./examples/ob-builder-max-security-auto-enrolment.yml)
+configuration file — the one the suite builds its playbook with, so set its
+`public_key_file` as above — then retrieve a cookie for an admin and finally
+play the ansible playbook:
 
 ```bash
-ob-builder --config ../examples/ob-builder-local-with-auto-enrolment.yml --output-ansible .
+ob-builder --config ../examples/ob-builder-max-security-auto-enrolment.yml --output-ansible .
 COOKIE=$(llng --llng-url http://auth.example.com  --login dwho --password dwho llng_cookie)
-ansible-playbook -i ../examples/inventory.yml site.yml -e "ob_llng_cookie=$COOKIE"
+ansible-playbook -i ../examples/inventory-for-two-backends.yml site.yml -e "ob_llng_cookie=$COOKIE"
 ```
 
 Once the play ends, users that own certificates from LLNG CA can

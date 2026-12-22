@@ -58,7 +58,7 @@ services:
 #    `//=` below is that rule, so a *reworded* label keeps the old text and
 #    only a new key appears.
 #
-#      docker compose -f open_bastion_tests/data/llng/docker-compose.yml exec llng \
+#      docker compose -f examples/llng/docker-compose.yml exec llng \
 #        perl -MJSON -e '
 #          my $dir = "/usr/share/lemonldap-ng/portal/htdocs/static/languages";
 #          for my $src (glob "/usr/share/lemonldap-ng/portal/plugin-translations/*/*.json") {
@@ -76,12 +76,12 @@ services:
 # 2. The manager knows the settings a plugin declares in manager-overrides only
 #    once its files are rebuilt -- the image does it at build time:
 #
-#      docker compose -f open_bastion_tests/data/llng/docker-compose.yml exec llng \
+#      docker compose -f examples/llng/docker-compose.yml exec llng \
 #        sh -c 'export LLNG_DEFAULTCONFFILE=/etc/lemonldap-ng/lemonldap-ng.ini;
 #               /usr/share/lemonldap-ng/bin/lemonldap-ng-store rebuild'
 #
 # A plugin's scripts/ directory is installed by no package (the ssh-ca README
 # still names the path a cron job would use): run the ones you need straight
 # out of the read-only tree --
-#   docker compose -f open_bastion_tests/data/llng/docker-compose.yml exec llng \
+#   docker compose -f examples/llng/docker-compose.yml exec llng \
 #     /opt/ob-plugins/ssh-ca/scripts/sshca-rebuild-krl

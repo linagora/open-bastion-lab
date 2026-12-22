@@ -10,7 +10,7 @@ Feature: Sudo under maximum security
   Background:
     Given the fleet "two-backends" is ready
     And the LLNG configuration is "lmConf-with-plugins-configured"
-    And the administrator generates the playbook with the "ob-builder-max-security" configuration
+    And the administrator generates the playbook with the "ob-builder-max-security-auto-enrolment" configuration
     And the administrator plays the generated playbook against the fleet
     Then the pam-access sudo rules are
       """

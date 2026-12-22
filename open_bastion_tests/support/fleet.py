@@ -17,7 +17,11 @@ from open_bastion_tests.support.guest_agent import AgentResult
 
 LOGGER = logging.getLogger(__name__)
 
-DATA_DIR = Path(__file__).parent.parent / "data"
+# Everything a run points a deployment at: the LLNG stack and the
+# configuration to import, the inventories, the ob-builder configurations and
+# the ssh client config. The suite owns them now — one copy, the one a human
+# also deploys with, so what a run proves is what a reader is told to do.
+DATA_DIR = Path(__file__).parent.parent.parent / "examples"
 
 # Statuses cloud-init reports once it is done, errors included: a recoverable
 # error did not keep the guest from finishing its first boot.

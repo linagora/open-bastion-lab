@@ -37,7 +37,7 @@ The tests take the lab over, so the environment has to be free:
 
 * the fleet must not exist, free it with `ob-lab delete`;
 * the `open-bastion-tests` compose project must not be running, clean it up
-  with `docker compose -f open_bastion_tests/data/llng/docker-compose.yml
+  with `docker compose -f examples/llng/docker-compose.yml
   down -v`;
 * port 80 of the host serves the LLNG container of the tests, so stop any
   other portal;
@@ -98,7 +98,7 @@ directory is **removed when the run passes and kept when it fails**:
 /tmp/ob-lab-tests-3n8x1k2p/
   id_ob_tests_maintainer             key pair of the maintainer account
   test_ansible_playbook_maximum_security/   one directory per feature
-    ob-builder-max-security.yml      configuration handed to ob-builder
+    ob-builder-max-security-auto-enrolment.yml configuration handed to ob-builder
     ob-builder.log
     inventory-for-three-backends.yml inventory handed to ansible-playbook
     ansible/site.yml                 generated playbook

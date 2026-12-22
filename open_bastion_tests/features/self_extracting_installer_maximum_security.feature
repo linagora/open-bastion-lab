@@ -13,7 +13,7 @@ Feature: The self-extracting installers for maximum security
     And the LLNG configuration is "lmConf-with-plugins-configured"
     And user "pshark" has copied its SSH public key to "bastion-1"
     And user "pshark" has copied its SSH public key to "backend-2"
-    And the administrator generates the installer of the bastion with the "ob-builder-max-security" configuration
+    And the administrator generates the installer of the bastion with the "ob-builder-max-security-auto-enrolment" configuration
     And the administrator runs the installer on "bastion-1"
     And the administrator approves the enrolment of "bastion-1"
     And the installer of "bastion-1" succeeded
