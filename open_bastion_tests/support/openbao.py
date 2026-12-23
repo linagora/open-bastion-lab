@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 
 from open_bastion_tests.support import command
+from open_bastion_tests.support.infrastructure import facets, lab
 
 LOGGER = logging.getLogger(__name__)
 
@@ -35,16 +36,17 @@ ROLE = "llng-portal"
 APPROLE_MOUNT = "approle"
 POLICY = "llng-portal-ssh"
 
-# The two backends a feature can ask for. `dev` is the in-memory service of the
-# portal's compose project; `ha` is the three-node bench of examples/openbao-ha,
-# behind a load balancer and over TLS. OB_OPENBAO selects one for the run.
-BACKEND_VARIABLE = "OB_OPENBAO"
+# The two OpenBao flavours a lab may declare, and the facet each one names.
+# `dev` is the in-memory service of the portal's compose project; `ha` is the
+# three-node bench of examples/openbao-ha, behind a load balancer and over TLS.
+# The lab's config.toml says which one a run has (see OBLAB); a feature whose
+# declaration the lab does not meet is skipped before it gets this far.
 DEV = "dev"
 HA = "ha"
 HA_NODES = ("openbao-1", "openbao-2", "openbao-3")
-HA_NETWORK = "open-bastion-tests_default"
-HA_PORTAL_URL = "https://portal.home.arpa"
-HA_MANAGER_NAME = "manager.home.arpa"
+HA_NETWORK = "open-bastion-lab_default"
+HA_PORTAL_URL = "https://portal.ob.home.arpa"
+HA_MANAGER_NAME = "manager.ob.home.arpa"
 # Where the bench's provisioner leaves the AppRole and the CA it generated.
 HA_STATE = "/state"
 HA_SECRET_ID_PATH = "/run/openbao/secret-id"
@@ -248,12 +250,14 @@ def hold_ca_key(portal_compose: Path, ca_private_key: str) -> Credentials:
     return OpenBao(portal_compose).provision(ca_private_key)
 
 
-def backend() -> str:
-    """The backend the run asked for, `dev` unless OB_OPENBAO says otherwise."""
-    value = os.environ.get(BACKEND_VARIABLE, DEV)
-    if value not in (DEV, HA):
-        raise RuntimeError(f"{BACKEND_VARIABLE}={value!r}: expected {DEV!r} or {HA!r}")
-    return value
+def signing() -> str:
+    """Which OpenBao the selected lab runs, as its declaration says."""
+    where = facets()["signing"]
+    if where == "none":
+        raise RuntimeError(
+            f"OBLAB={lab()} declares no OpenBao: this scenario signs through one"
+        )
+    return where
 
 
 @dataclass
@@ -432,7 +436,7 @@ class HaOpenBao:
                 # others, which is the whole point of asking each of them.
                 continue
             leader = str(status.get("leader_address") or "")
-            if status.get("initialized") and f"//{node}.home.arpa:" in leader:
+            if status.get("initialized") and f"//{node}.ob.home.arpa:" in leader:
                 return node
         raise RuntimeError("the cluster has no active node")
 
@@ -594,7 +598,7 @@ class HaOpenBao:
 
     def lb_address(self) -> str:
         """The address the portal's plugin reaches the LB by, inside the network."""
-        return "openbao-lb.home.arpa"
+        return "openbao-lb.ob.home.arpa"
 
 
 def portal_configuration(
@@ -680,7 +684,7 @@ def https_portal_configuration(
     config = json.loads(source.read_text())
     config.update(
         {
-            "domain": "home.arpa",
+            "domain": "ob.home.arpa",
             "portal": f"{portal_url}/",
             # The issuer the portal stamps on its signed answers is this
             # attribute, not `portal`: left at the image's example value the

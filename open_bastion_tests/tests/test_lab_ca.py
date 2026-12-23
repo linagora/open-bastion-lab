@@ -100,15 +100,15 @@ def test_every_leaf_verifies_and_carries_the_names_the_bench_uses(
 
     expected = {
         "portal": {
-            "DNS:portal.home.arpa",
-            "DNS:manager.home.arpa",
+            "DNS:portal.ob.home.arpa",
+            "DNS:manager.ob.home.arpa",
             "DNS:localhost",
             "IP Address:127.0.0.1",
         },
-        "openbao-lb": {"DNS:openbao-lb.home.arpa", "DNS:localhost"},
-        "openbao-1": {"DNS:openbao-1.home.arpa", "DNS:localhost"},
-        "openbao-2": {"DNS:openbao-2.home.arpa", "DNS:localhost"},
-        "openbao-3": {"DNS:openbao-3.home.arpa", "DNS:localhost"},
+        "openbao-lb": {"DNS:openbao-lb.ob.home.arpa", "DNS:localhost"},
+        "openbao-1": {"DNS:openbao-1.ob.home.arpa", "DNS:localhost"},
+        "openbao-2": {"DNS:openbao-2.ob.home.arpa", "DNS:localhost"},
+        "openbao-3": {"DNS:openbao-3.ob.home.arpa", "DNS:localhost"},
     }
     for name, names in expected.items():
         certificate = tmp_path / f"{name}.crt"

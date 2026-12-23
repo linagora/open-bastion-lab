@@ -55,7 +55,7 @@ INSTALLERS = "shell"
 # this machine ("Build dev packages and serve locally" in README.md). The tests
 # rewrite both the configuration's repository and the inventory's sources line,
 # so this is the only place that decides it.
-APT_SOURCE_VARIABLE = "OB_APT_SOURCE"
+APT_SOURCE_VARIABLE = "OBLAB_APT_SOURCE"
 OFFICIAL = "official"
 LOCAL = "local"
 APT_SOURCES = {

@@ -1,6 +1,10 @@
 """Port forwarding through the bastion: what it reaches, and what it leaves."""
 
+import pytest
 from pytest_bdd import scenario
+
+# The hop is opened through the portal, as any other.
+pytestmark = pytest.mark.lab(portal=True)
 
 FEATURE = "port_forwarding.feature"
 

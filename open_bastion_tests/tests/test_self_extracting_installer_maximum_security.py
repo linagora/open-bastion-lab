@@ -7,6 +7,9 @@ from pytest_bdd import scenario
 
 from open_bastion_tests.support.installer import InstallerBasedDeployment
 
+# The installers enrol the fleet against the portal, as the play does.
+pytestmark = pytest.mark.lab(portal=True)
+
 FEATURE = "self_extracting_installer_maximum_security.feature"
 
 

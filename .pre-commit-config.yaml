@@ -29,6 +29,6 @@ repos:
 
       - id: pytest-collect
         name: pytest collects the tests
-        entry: uv run pytest --collect-only -q
+        entry: env OBLAB=two-backends uv run pytest --collect-only -q
         language: system
         pass_filenames: false

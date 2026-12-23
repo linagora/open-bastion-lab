@@ -17,6 +17,7 @@ from open_bastion_tests.support.fleet import (
     Labs,
     authorization_entry,
 )
+from open_bastion_tests.support.infrastructure import config, lab
 from open_bastion_tests.support.llng import Llng, Session
 from open_bastion_tests.support.deployment import (
     Administrator,
@@ -72,10 +73,17 @@ def fleet_is_ready(name: str, labs: Labs, request: pytest.FixtureRequest) -> Fle
 
     The fleet a feature runs against is the one its Background names: it is
     created the first time a feature asks for it, and every feature starts
-    its machines from the snapshot taken then. The authorization cache is
-    cleared, so what an earlier feature cached is not what a scenario reads.
+    its machines from its own snapshot. The authorization cache is cleared, so
+    what an earlier feature cached is not what a scenario reads.
+
+    The selected lab declares one fleet (its `[hosts]`, or the base it names):
+    a feature asking for another one cannot run there, and is skipped before a
+    machine is created.
 
     """
+    declared = config().hosts_fleet
+    if name != declared:
+        pytest.skip(f"OBLAB={lab()} declares the fleet {declared!r}, not {name!r}")
     try:
         fleet = labs.ready(name, feature=request.module.__name__)
     except RuntimeError as error:

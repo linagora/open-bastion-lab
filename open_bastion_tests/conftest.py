@@ -33,6 +33,13 @@ import urllib.request
 
 from open_bastion_tests.support import command
 from open_bastion_tests.support.fleet import Fleet, Labs, data
+from open_bastion_tests.support.infrastructure import (
+    describe,
+    facets,
+    lab,
+    needs_of,
+    unmet,
+)
 from open_bastion_tests.support.llng import ADMIN_USER, COMPOSE_PROFILES, Llng, Session
 from open_bastion_tests.support.deployment import (
     Administrator,
@@ -46,7 +53,7 @@ from open_bastion_tests.support.openbao import (
     HA_PORTAL_URL,
     HaOpenBao,
     OpenBao,
-    backend,
+    signing,
 )
 from open_bastion_tests.support.ssh import ServiceAccount, User
 
@@ -103,6 +110,34 @@ def pytest_configure(config: pytest.Config) -> None:
 
 def pytest_report_header(config: pytest.Config) -> str:
     return f"artifacts: {config.stash[WORK_DIR_KEY]}"
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Skip the tests the selected lab does not serve, before anything runs.
+
+    A test declares what it needs with ``@pytest.mark.lab(...)``; a test whose
+    needs the lab does not meet is skipped here, so no fixture has provisioned
+    a machine or a container for it. OBLAB is mandatory: a suite run against a
+    lab nobody chose would skip and fail for reasons its header cannot explain.
+
+    """
+    try:
+        selected = lab()
+    except RuntimeError as error:
+        pytest.exit(str(error), returncode=2)
+
+    have = facets()
+    for item in items:
+        needs = needs_of(*(marker.kwargs for marker in item.iter_markers("lab")))
+        missing = unmet(needs, have)
+        if missing:
+            item.add_marker(
+                pytest.mark.skip(
+                    reason=f"OBLAB={selected} offers no {describe(missing)}",
+                )
+            )
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
@@ -235,12 +270,12 @@ def labs(
 def plugin_override(work_dir: Path) -> Path | None:
     """The mounts that run unreleased plugin code in the portal, if asked for.
 
-    OB_PLUGINS names the plugins/ directory to take the code from: a PR
+    OBLAB_PLUGINS names the plugins/ directory to take the code from: a PR
     worktree while a change is under test, nothing otherwise — the image's
     own copies then stand, which is what the suite runs by default.
 
     """
-    plugins = os.environ.get("OB_PLUGINS")
+    plugins = os.environ.get("OBLAB_PLUGINS")
     if not plugins:
         return None
 
@@ -250,14 +285,14 @@ def plugin_override(work_dir: Path) -> Path | None:
         source = root / relative
         if not source.is_file():
             pytest.fail(
-                f"OB_PLUGINS points at {root}, which has no {relative}",
+                f"OBLAB_PLUGINS points at {root}, which has no {relative}",
                 pytrace=False,
             )
         mounts.append(f"      - {source}:{destination}:ro")
 
     override = work_dir / "docker-compose.override.yml"
     override.write_text(
-        "# Written by the tests: the plugin files OB_PLUGINS names, mounted\n"
+        "# Written by the tests: the plugin files OBLAB_PLUGINS names, mounted\n"
         "# over the copies the image installs them as.\n"
         "services:\n"
         "  llng:\n"
@@ -284,16 +319,16 @@ def compose_down_command(llng: Llng) -> str:
     return f"docker compose {files} {profiles} down -v"
 
 
-def _llng_for_the_backend(work_dir: Path) -> Llng:
-    """The portal as the backend under test serves it.
+def _llng_for_the_lab(work_dir: Path) -> Llng:
+    """The portal as the selected lab serves it.
 
-    The bench terminates TLS at its load balancer and answers on its own
-    names, so the portal is created with the CA every request verifies and
-    the file that declares the bench. The dev backend is reached in clear, as
-    it always was.
+    A lab that terminates TLS at the bench's load balancer answers on its own
+    names and is created with the CA every request verifies, plus the file
+    that declares the bench. A lab without TLS is reached in clear, on port
+    80, as it always was.
 
     """
-    if backend() == HA:
+    if facets()["tls"]:
         return Llng(
             data("llng/docker-compose.yml"),
             portal_url=HA_PORTAL_URL,
@@ -311,7 +346,7 @@ def llng(request: pytest.FixtureRequest, work_dir: Path) -> Iterator[Llng]:
     A run that failed leaves it up for inspection.
 
     """
-    llng = _llng_for_the_backend(work_dir)
+    llng = _llng_for_the_lab(work_dir)
     running = llng.running()
     if running:
         pytest.fail(
@@ -334,13 +369,13 @@ def llng(request: pytest.FixtureRequest, work_dir: Path) -> Iterator[Llng]:
 def openbao(llng: Llng) -> Iterator[OpenBao | HaOpenBao]:
     """The OpenBao the feature signs through, started for the session.
 
-    The dev backend is the in-memory service of the portal's compose project,
+    The dev lab is the in-memory service of the portal's compose project,
     behind a profile: only a feature asking for this fixture brings it up. The
-    HA backend is the auditor's bench, whose three nodes and load balancer
+    HA lab is the auditor's bench, whose three nodes and load balancer
     join the same project.
 
     """
-    if backend() == HA:
+    if signing() == HA:
         bench = HaOpenBao(
             compose_files=[
                 llng.compose_file,

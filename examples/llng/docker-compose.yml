@@ -1,4 +1,4 @@
-name: open-bastion-tests
+name: open-bastion-lab
 services:
   llng:
     image: yadd/lemonldap-ng-full:2.24.0-1-trixie

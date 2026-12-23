@@ -1,0 +1,14 @@
+# The portal behind the bench's HAProxy, TLS terminated there with the lab CA;
+# the SSH CA key stays in the portal's configuration. No OpenBao: this is the
+# auditor's bench without the nodes, the lab that stresses the portal and the
+# builder over TLS.
+
+[hosts]
+fleet = "two-backends"
+
+[services.portal]
+image = "yadd/lemonldap-ng-full:2.24.0-1-trixie"
+tls = true
+
+[services.packages]
+port = 8000

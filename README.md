@@ -79,44 +79,98 @@ sudo chmod 0440 /var/lib/libvirt/images/debian-13-generic-amd64.qcow2
 ```
 No other command should require elevated privileges.
 
+### Serving the LLNG portal over HTTPS
+
+A *lab* is the environment a test run is given: how many machines,
+which portal, whether it is served over HTTPS, and where the SSH CA
+key is kept (they are listed under [Automatic functional
+tests](#automatic-functional-tests)). The labs that serve the portal
+over HTTPS put it behind a TLS proxy: it answers as
+`https://portal.ob.home.arpa`, and the manager as
+`manager.ob.home.arpa`. Two tools on this machine call those names —
+`ob-builder`, which fetches the SSO discovery document before it
+builds, and the tests, which check the manager — so give the names to
+the host once:
+
+```
+127.0.0.1 portal.ob.home.arpa
+127.0.0.1 manager.ob.home.arpa
+```
+
+and add the lab's CA to the system trust store, because `ob-builder` verifies
+TLS and has no option to pass a CA file:
+
+```bash
+sudo install -m 0644 examples/openbao-ha/pki/lab-ca.crt \
+    /usr/local/share/ca-certificates/open-bastion-lab.crt
+sudo update-ca-certificates
+```
+
+The labs whose name ends in `-no-tls` keep the portal on
+`http://auth.example.com` and need neither of these steps. Without them, the
+first build stops at `Validating SSO URL (OIDC discovery)`, the same message
+you get for a misspelt URL or a portal that is not running.
+
 ## Automatic functional tests
 
 All the test material is located in [open_bastion_tests](./open_bastion_tests): scenarios in
 `features/`, the tests binding them in `tests/`, the steps implementing
-them in `steps/`, and copies of everything they need in `data/`. It relies
+them in `steps/`, and the files they need — inventories, ob-builder
+configurations, the portal's configuration — in `examples/`, which the demos
+use too. It relies
 on [pytest-bdd](https://pytest-bdd.readthedocs.io/en/stable/).
+
+Every run has to be told which lab to use: that is what `OBLAB` names. It is a
+small file, `src/open_bastion_lab/data/labs/<name>/config.toml`, which says how
+many machines the fleet has, which portal runs and how (the LLNG image, plain
+HTTP or HTTPS), where the SSH CA private key is kept, and which package
+repository the machines install open-bastion from. There is no default: a run
+without `OBLAB` stops and lists the names.
+
+| lab (`OBLAB`) | machines | portal | HTTPS | SSH CA key |
+|---|---|---|---|---|
+| `two-backends` | 2 | none | no | — |
+| `two-backends-llng-local-ca-no-tls` | 2 | on `:80`, `auth.example.com` | no | in the portal's configuration |
+| `two-backends-llng-local-ca` | 2 | behind the proxy | yes | in the portal's configuration |
+| `two-backends-llng-openbao` | 2 | behind the proxy | yes | in the portal's own OpenBao container |
+| `two-backends-llng-openbao-ha` | 2 | behind the proxy | yes | in the three nodes of the bench (see below) |
+
+`three-backends-…` are the same four labs on three backends.
 
 ```bash
 uv sync
 source .venv/bin/activate
-pytest
+OBLAB=two-backends-llng-openbao-ha pytest
 ```
 
 ⚠️ The tests take the lab over: they create the fleet, snapshot it, deploy
 open-bastion on it and delete it at the end, and they run their own LLNG
-container. Free the lab first (`ob-lab delete`, then `docker compose
--f examples/llng/docker-compose.yml down -v`) and see
+container. Free the lab first (`ob-lab -f <lab> down`) and see
 [open_bastion_tests/README.md](./open_bastion_tests/README.md) for what they
 need, what they do and what they leave behind.
 
 ⏰ Test can be long to execute…
 
-One can run tests against an infrastructure where
-the SSH CA lives in OpenBao with:
+When a test cannot run on the lab you chose, it is skipped, and the reason says
+what it wanted and what it got — `OBLAB=two-backends offers no tls=True (needs
+True)`. Nothing is created for a skipped test, so this tells you what a run
+would do before anything starts:
 
 ```bash
-OB_OPENBAO=dev pytest
-OB_OPENBAO=ha pytest
+OBLAB=two-backends pytest --collect-only -q
 ```
 
-Here `OB_OPENBAO` names the OpenBao a run signs through:
+Markers select scenarios, not labs: `-m audit` runs the auditor's scenarios,
+whatever the lab, and they are skipped if the lab does not provide what they
+check.
 
-* `dev` for the in-memory service behind the portal's `openbao`
-   profile
+The same lab can be started by hand, with the same name:
 
-* `ha` for the bench matching the security analysis expectations; note
-  that it has additional runtime requirements, see [The auditor's
-  bench](#the-auditor-bench).
+```bash
+ob-lab -f two-backends-llng-openbao-ha up       # machines and services
+ob-lab -f two-backends-llng-openbao-ha status
+ob-lab -f two-backends-llng-openbao-ha down     # frees the whole compose project
+```
 
 To run a selection of scenarios, one can use their tags, eg `pytest -m
 ansible`, or use the corresponding tests with a command modeled as (it also prints the feature/scenario/step lines as they run):
@@ -186,8 +240,18 @@ ob-lab check
 port 8001. It can be changed through the
 `~/.config/open-bastion-lab/config.toml` file.
 
-Use `ob-lab stop` to stop the machines and `ob-lab delete` to free all
-resources.
+Every `ob-lab` verb but `create`, `snapshot` and `restore` takes the whole lab,
+machines and containers together: `up` creates and starts the machines and
+brings the containers up; `start` and `stop` do the same to a lab that exists;
+`delete`, or `down`, which does the same thing, frees both — the containers and
+their volumes first, then the machines. `check` and `status` print the same two
+lists, `Machines:` and `Containers:`, so `up` and `delete` end on the lines you
+would have asked for by hand. `create`, `snapshot` and `restore` stop at the
+machines: a machine is what is created, snapshotted and brought back, and the
+containers have volumes instead. The compose files are read from `examples/`,
+or from the directory `examples` names in
+`~/.config/open-bastion-lab/config.toml` (`ob-lab --examples DIR` overrides it
+for one call).
 
 Worth noting:
 * Each machine (domains in the `libvirt` terminology) has a static IPv4
@@ -268,27 +332,35 @@ compose project — declared by its own file, named by `up.sh`. The
 topology and the evidence to collect are in
 [docs/auditor-bench.md](./doc/auditor-bench.md).
 
-Add the bench's names to `/etc/hosts` (once):
-
-```
-127.0.0.1 portal.home.arpa
-127.0.0.1 manager.home.arpa
-```
-
-and trust the lab CA on this machine (once, as root), so that the host's own
-HTTPS calls to the bench verify:
-
-```bash
-sudo install -m 0644 examples/openbao-ha/pki/lab-ca.crt \
-    /usr/local/share/ca-certificates/open-bastion-lab.crt
-sudo update-ca-certificates
-```
+Both are already in place if you followed [If the portal is served over
+HTTPS](#if-the-portal-is-served-over-https) — the bench's names in
+`/etc/hosts`, and the lab CA in the system store.
 
 Then start the containers:
 ```bash
 ./examples/openbao-ha/up.sh
 ./examples/openbao-ha/smoke.sh
 ```
+
+With the bench, the portal answers as `https://portal.ob.home.arpa`, so import the
+configuration as in *Standalone LLNG* above and then point it at that name —
+the issuer included, because it is what the hosts check the portal's signed
+answers against:
+
+```bash
+docker compose -f examples/llng/docker-compose.yml -f examples/openbao-ha/docker-compose.yml \
+    exec -T llng lemonldap-ng-cli -yes 1 set portal https://portal.ob.home.arpa/
+docker compose -f examples/llng/docker-compose.yml -f examples/openbao-ha/docker-compose.yml \
+    exec -T llng lemonldap-ng-cli -yes 1 set domain ob.home.arpa
+docker compose -f examples/llng/docker-compose.yml -f examples/openbao-ha/docker-compose.yml \
+    exec -T llng lemonldap-ng-cli -yes 1 set oidcServiceMetaDataIssuer https://portal.ob.home.arpa
+docker compose -f examples/llng/docker-compose.yml -f examples/openbao-ha/docker-compose.yml \
+    exec -T llng lemonldap-ng-cli update-cache
+```
+
+Without the import the portal runs the image's own demo configuration, which
+answers on `portal.ob.home.arpa` (the compose file sets `PORTAL` and `SSODOMAIN`)
+but still signs as `http://auth.ob.home.arpa`: logins work, signed answers do not.
 
 More details in [doc/openbao-ssh-ca.md](./doc/openbao-ssh-ca.md).
 

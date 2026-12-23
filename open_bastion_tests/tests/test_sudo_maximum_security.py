@@ -1,6 +1,10 @@
 """Sudo on a maximum security fleet: the rules of the portal, and the drop-ins."""
 
+import pytest
 from pytest_bdd import scenario
+
+# The riders ask the portal what a session may elevate to.
+pytestmark = pytest.mark.lab(portal=True)
 
 FEATURE = "sudo_maximum_security.feature"
 

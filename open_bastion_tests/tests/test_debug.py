@@ -5,7 +5,7 @@ from pytest_bdd import scenario
 
 FEATURE = "debug.feature"
 
-pytestmark = pytest.mark.debug
+pytestmark = [pytest.mark.debug, pytest.mark.lab(portal=True)]
 
 
 @scenario(FEATURE, "The lab is configured")

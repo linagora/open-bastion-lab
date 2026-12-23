@@ -1,9 +1,10 @@
 """Steps of the portal signing its certificates through OpenBao.
 
-Two backends answer here. `dev` is the in-memory OpenBao of the portal's
-compose project, where the CA key is imported; `ha` is the auditor's bench,
-where the CA is generated inside a three-node cluster and the portal reaches
-it through a load balancer over TLS. OB_OPENBAO picks one for the run.
+Two labs answer here. `dev` is the in-memory OpenBao of the portal's compose
+project, where the CA key is imported; `ha` is the auditor's bench, where the
+CA is generated inside a three-node cluster and the portal reaches it through
+a load balancer over TLS. The lab's declaration says which one (OBLAB), and a
+test whose declaration it does not meet never reaches these steps.
 """
 
 from pathlib import Path
@@ -27,10 +28,10 @@ from open_bastion_tests.support.openbao import (
     SECRET_ID_PATH,
     HaOpenBao,
     OpenBao,
-    backend,
     ca_private_key_of,
     https_portal_configuration,
     portal_configuration,
+    signing,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ def _bench(openbao: OpenBao | HaOpenBao) -> HaOpenBao:
     if not isinstance(openbao, HaOpenBao):
         pytest.fail(
             "this step is about the auditor's bench: run the suite with "
-            "OB_OPENBAO=ha",
+            "OBLAB=two-backends-llng-openbao-ha",
             pytrace=False,
         )
     return openbao
@@ -74,7 +75,7 @@ def portal_signs_with_openbao(
 
     The plugin that knows the signer has to be the one the portal runs: the
     image ships a released copy, so the feature only tests something when
-    OB_PLUGINS mounts the tree under test. Saying which of the two is
+    OBLAB_PLUGINS mounts the tree under test. Saying which of the two is
     installed is cheaper than a scenario failing on an unknown attribute.
 
     The bench generates its CA inside OpenBao and never imports one, so the
@@ -90,7 +91,7 @@ def portal_signs_with_openbao(
     if "canSign" not in llng.read_file(SSHCA_PATH):
         pytest.fail(
             f"{SSHCA_PATH} is the released plugin, which has no OpenBao signer: "
-            f"run the suite with OB_PLUGINS=<open-bastion>/llng/plugins",
+            f"run the suite with OBLAB_PLUGINS=<open-bastion>/llng/plugins",
             pytrace=False,
         )
 
@@ -143,18 +144,18 @@ def fleet_resolves_the_portal(fleet: Fleet) -> None:
     metadata, the CA and the KRL from it while the play runs.
 
     """
-    if backend() != "ha":
+    if signing() != "ha":
         LOGGER.info("The dev portal answers a name the guests already resolve")
         return
     for machine in fleet.machines():
         result = fleet.run_as_root(
             machine,
-            f"grep -q '^{LAB_BRIDGE} portal.home.arpa$' /etc/hosts || "
-            f"echo '{LAB_BRIDGE} portal.home.arpa' >> /etc/hosts",
+            f"grep -q '^{LAB_BRIDGE} portal.ob.home.arpa$' /etc/hosts || "
+            f"echo '{LAB_BRIDGE} portal.ob.home.arpa' >> /etc/hosts",
         )
         if not result.succeeded:
             pytest.fail(
-                f"{machine.name} cannot resolve portal.home.arpa: {result.stderr}",
+                f"{machine.name} cannot resolve portal.ob.home.arpa: {result.stderr}",
                 pytrace=False,
             )
 
@@ -168,7 +169,7 @@ def fleet_trusts_the_bench_ca(fleet: Fleet) -> None:
     told to trust once (pki/README.md).
 
     """
-    if backend() != "ha":
+    if signing() != "ha":
         LOGGER.info("The dev portal is reached in clear: there is no CA to trust")
         return
     certificate = data("openbao-ha/pki/lab-ca.crt").read_text()
@@ -387,7 +388,7 @@ def serve_the_manager(name: str, llng: Llng) -> None:
     the manager's name would show the portal.
 
     """
-    if backend() != "ha":
+    if signing() != "ha":
         LOGGER.info("The dev portal already answers its manager on its own name")
         return
     llng.serve_manager(name)

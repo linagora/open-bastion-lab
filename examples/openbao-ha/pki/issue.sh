@@ -48,19 +48,19 @@ sans_of() {
             # One leaf for the whole HTTPS frontend: the portal and
             # the manager are two nginx vhosts behind the same HAProxy
             # listener.
-            echo "DNS:portal.home.arpa,DNS:manager.home.arpa,DNS:localhost,IP:127.0.0.1,IP:$bridge_ip"
+            echo "DNS:portal.ob.home.arpa,DNS:manager.ob.home.arpa,DNS:localhost,IP:127.0.0.1,IP:$bridge_ip"
             ;;
         openbao-lb)
-            echo "DNS:openbao-lb.home.arpa,DNS:localhost,IP:127.0.0.1"
+            echo "DNS:openbao-lb.ob.home.arpa,DNS:localhost,IP:127.0.0.1"
             ;;
         openbao-[0-9])
-            echo "DNS:$1.home.arpa,DNS:localhost,IP:127.0.0.1"
+            echo "DNS:$1.ob.home.arpa,DNS:localhost,IP:127.0.0.1"
             ;;
         *.*)
             echo "DNS:$1"
             ;;
         *)
-            echo "DNS:$1.home.arpa,DNS:$1"
+            echo "DNS:$1.ob.home.arpa,DNS:$1"
             ;;
     esac
 }

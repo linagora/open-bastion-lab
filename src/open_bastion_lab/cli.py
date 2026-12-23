@@ -32,6 +32,13 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"snapshot to create or restore (default: {DEFAULT_SNAPSHOT})",
     )
     parser.add_argument(
+        "-e",
+        "--examples",
+        type=str,
+        default="",
+        help="directory of the compose files a lab declares (default: examples)",
+    )
+    parser.add_argument(
         "command",
         choices=COMMANDS,
         help="command to run",
@@ -45,5 +52,7 @@ def main(argv: list[str] | None = None) -> int:
         logging.basicConfig(level=logging.DEBUG)
 
     config: Config = load_config(fleet=args.fleet)
+    if args.examples:
+        config.examples = args.examples
 
     return asyncio.run(run(args.command, config, args.snapshot))

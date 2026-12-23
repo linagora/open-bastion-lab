@@ -1,0 +1,15 @@
+# The auditor's bench: three OpenBao nodes under Raft behind HAProxy, the
+# portal served over TLS by the same proxy, the SSH CA key inside the cluster.
+
+[hosts]
+fleet = "three-backends"
+
+[services.portal]
+image = "yadd/lemonldap-ng-full:2.24.0-1-trixie"
+tls = true
+
+[services.openbao]
+nodes = 3
+
+[services.packages]
+port = 8000

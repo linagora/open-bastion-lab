@@ -1,0 +1,15 @@
+# The portal's own OpenBao container keeps the SSH CA key, in dev mode. The
+# portal is served over TLS by the bench's HAProxy.
+
+[hosts]
+fleet = "three-backends"
+
+[services.portal]
+image = "yadd/lemonldap-ng-full:2.24.0-1-trixie"
+tls = true
+
+[services.openbao]
+nodes = 1
+
+[services.packages]
+port = 8000

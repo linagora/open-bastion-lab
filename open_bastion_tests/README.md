@@ -9,23 +9,32 @@ It's not a substitute for the docker based suite coming with
 
 The organisation is [pytest-bdd](https://pytest-bdd.readthedocs.io/en/stable/) scenarios in [features](./features), the tests
 binding them in [tests](./tests), the steps implementing them in [steps](./steps), and
-copies of everything they need in [data](./data).
+the files they need — inventories, ob-builder configurations, the portal's
+configuration — in [examples](../examples), which the demos use too.
 
 ## Running them
 
 ```bash
 uv sync
 source .venv/bin/activate
-pytest
+OBLAB=two-backends-llng-openbao-ha pytest
 ```
+
+`OBLAB` is mandatory and names the lab to use — one small file under
+`src/open_bastion_lab/data/labs/` that says how many machines the fleet has,
+which portal runs, whether it is served over HTTPS, where the SSH CA key is
+kept and where the packages come from. The labs are listed in [the
+README](../README.md#automatic-functional-tests); a test that cannot run on the
+one you chose is skipped, and the reason says what it needed.
 
 On top of what the lab needs ([Pre-requisites](../README.md#pre-requisites)):
 
 * `ob-builder`, from the `open-bastion-builder` package, and
   `ansible-playbook` in the `PATH`;
-* Docker, with the `yadd/lemonldap-ng-full:exp` and `openbao/openbao` images
-  pulled: the portal, and the OpenBao it signs with when a feature asks for
-  it, run in their own compose project;
+* Docker, with the image the lab's `[services.portal]` names pulled (the
+  released one is `yadd/lemonldap-ng-full:2.24.0-1-trixie`) and
+  `openbao/openbao`: the portal, and the OpenBao it signs with when the setup
+  includes one, run in their own compose project;
 * the `/etc/hosts` line the portal answers to, since `ob-builder` reads the SSO
   metadata, the SSH CA key and the revocation list from it by name:
 
@@ -33,14 +42,20 @@ On top of what the lab needs ([Pre-requisites](../README.md#pre-requisites)):
   192.168.122.1 auth.example.com manager.example.com reload.example.com test1.example.com test2.example.com
   ```
 
+  When the lab serves the portal over HTTPS, the host also calls it at
+  `127.0.0.1 portal.ob.home.arpa` and `manager.ob.home.arpa`, and needs the lab CA in
+  its system trust store — both are set up once, in [If the portal is served
+  over HTTPS](../README.md#if-the-portal-is-served-over-https);
+
 The tests take the lab over, so the environment has to be free:
 
-* the fleet must not exist, free it with `ob-lab delete`;
-* the `open-bastion-tests` compose project must not be running, clean it up
-  with `docker compose -f examples/llng/docker-compose.yml
-  down -v`;
-* port 80 of the host serves the LLNG container of the tests, so stop any
-  other portal;
+* the fleet must not exist, free it with `ob-lab -f <lab> delete`;
+* the `open-bastion-lab` compose project must not be running, clean it up
+  with `ob-lab -f <lab> down` (or `docker compose -f
+  examples/llng/docker-compose.yml -f examples/openbao-ha/docker-compose.yml
+  --profile openbao down -v`);
+* port 80 of the host serves the LLNG container of a lab without TLS, port 443
+  the bench's proxy of a lab with it, so stop any other portal;
 
 They bring their own SSH key: `id_ob_tests_maintainer` is generated in their
 working directory and deployed to the `maintainer` account of the machines,
@@ -48,24 +63,25 @@ so nothing here depends on the keys of whoever runs them. The
 `authorized_keys` of the lab configuration are deployed as well, to be able
 to look at the machines during a run.
 
-A feature can also run unreleased plugin code. `OB_PLUGINS` names the
+A feature can also run unreleased plugin code. `OBLAB_PLUGINS` names the
 `plugins/` directory to take it from — a PR worktree, typically — and
 the portal mounts that plugin's files over the copies the image
 installs, sources and manager overrides alike:
 
 ```bash
-OB_PLUGINS=/path/to/open-bastion/llng/plugins \
+OBLAB=two-backends-llng-openbao-ha \
+OBLAB_PLUGINS=/path/to/open-bastion/llng/plugins \
   pytest open_bastion_tests/tests/test_openbao_signing.py
 ```
 
 The overrides come along because the portal rebuilds its manager files
 when it starts, and a configuration attribute no override declares is
 dropped when a configuration is imported: without them, a mounted
-plugin starts with its new settings missing. Left unset, `OB_PLUGINS`
+plugin starts with its new settings missing. Left unset, `OBLAB_PLUGINS`
 changes nothing and the image's released plugins run, which is what
 the rest of the suite expects.
 
-`OB_APT_SOURCE` picks the repository the fleet installs `open-bastion`
+`OBLAB_APT_SOURCE` picks the repository the fleet installs `open-bastion`
 from:
 
 *  `official` is the default, `https://linagora.github.io/open-bastion`

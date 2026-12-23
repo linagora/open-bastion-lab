@@ -1,6 +1,11 @@
 """The portal signing its certificates through OpenBao, on the fleet."""
 
+import pytest
 from pytest_bdd import scenario
+
+# Every scenario deploys the fleet through the portal, and the certificates
+# they use are minted by an OpenBao: a lab without one skips them.
+pytestmark = pytest.mark.lab(portal=True, signing=("dev", "ha"))
 
 FEATURE = "openbao_signing.feature"
 

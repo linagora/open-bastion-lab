@@ -40,8 +40,8 @@ services:
   # it was given is overwritten at the first restart.
   llng:
     environment:
-      - SSODOMAIN=home.arpa
-      - PORTAL=https://portal.home.arpa/
+      - SSODOMAIN=ob.home.arpa
+      - PORTAL=https://portal.ob.home.arpa/
 
   # Generates the static seal key and renders one configuration per node.
   # The seal stanza's key ids are in the configuration, so a rotation rewrites
@@ -90,7 +90,7 @@ services:
     networks:
       default:
         aliases:
-          - openbao-1.home.arpa
+          - openbao-1.ob.home.arpa
 
   openbao-2:
     <<: *openbao
@@ -114,7 +114,7 @@ services:
     networks:
       default:
         aliases:
-          - openbao-2.home.arpa
+          - openbao-2.ob.home.arpa
 
   openbao-3:
     <<: *openbao
@@ -138,7 +138,7 @@ services:
     networks:
       default:
         aliases:
-          - openbao-3.home.arpa
+          - openbao-3.ob.home.arpa
 
   # 8200 forwards TLS untouched to a node (the node's certificate is what a
   # client checks, hence the LB's name in every node leaf); 443 terminates the
@@ -161,7 +161,7 @@ services:
     networks:
       default:
         aliases:
-          - openbao-lb.home.arpa
+          - openbao-lb.ob.home.arpa
     healthcheck:
       test: ["CMD", "haproxy", "-c", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
       interval: 10s

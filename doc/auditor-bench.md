@@ -24,8 +24,8 @@ available either:
   command naming both files without the profile — any `-f a -f b` — leaves the
   LB depending on nodes the profile pruned: `service "openbao-lb" depends on
   undefined service "openbao-2": invalid compose project`.
-- This file also patches the portal's service (`SSODOMAIN=home.arpa`,
-  `PORTAL=https://portal.home.arpa/`), and `llng` is never behind a profile: a
+- This file also patches the portal's service (`SSODOMAIN=ob.home.arpa`,
+  `PORTAL=https://portal.ob.home.arpa/`), and `llng` is never behind a profile: a
   file loaded always would rewrite a plain portal's configuration at every
   restart.
 
@@ -78,11 +78,12 @@ Hence the second file, and one command per situation: `up.sh` and `down.sh`.
 ## Prerequisites
 
 - Docker, and the images `openbao/openbao:2.7.3` and `haproxy:3.2-alpine`.
-- Two names on loopback:
+- Two names on loopback, which the host's own calls dial — `ob-builder`
+  validating the SSO URL, the suite checking the manager:
 
   ```
-  127.0.0.1 portal.home.arpa
-  127.0.0.1 manager.home.arpa
+  127.0.0.1 portal.ob.home.arpa
+  127.0.0.1 manager.ob.home.arpa
   ```
 
 - The lab CA in the host's trust store, once (`pki/README.md`):
@@ -93,9 +94,9 @@ Hence the second file, and one command per situation: `up.sh` and `down.sh`.
   ```
 
 - The plugin tree under test, for any run that signs:
-  `OB_PLUGINS=<open-bastion>/llng/plugins`.
+  `OBLAB_PLUGINS=<open-bastion>/llng/plugins`.
 - For the scenarios that deploy the fleet: libvirt, the package server, and
-  the guests' `/etc/hosts` — the suite writes `portal.home.arpa` into it and
+  the guests' `/etc/hosts` — the suite writes `portal.ob.home.arpa` into it and
   installs the CA on every guest before the play.
 
 ## Running it
@@ -109,6 +110,8 @@ Start the bench and smoke-test it:
 
 `up.sh` names both files — the portal's first, the bench's second — because
 compose resolves the bench's host paths against the first file's directory.
+`ob-lab -f two-backends-llng-openbao-ha up` runs the same entry point for the
+labs that declare the bench.
 
 `smoke.sh` asserts the three nodes are unsealed, the load balancer answers over
 TLS at `https://localhost:8200`, and one certificate is signed through it with
@@ -117,7 +120,7 @@ the portal's AppRole.
 Then run the scenarios:
 
 ```bash
-OB_OPENBAO=ha OB_PLUGINS=<open-bastion>/llng/plugins \
+OBLAB=two-backends-llng-openbao-ha OBLAB_PLUGINS=<open-bastion>/llng/plugins \
     uv run pytest -m audit
 ```
 
@@ -125,7 +128,7 @@ OB_OPENBAO=ha OB_PLUGINS=<open-bastion>/llng/plugins \
 the fleet ones, which deploy open-bastion on `two-backends`, sign through the
 bench, reach a bastion, hop to a backend, and revoke a certificate through the
 KRL the portal builds from the CA OpenBao holds. `ob-builder` and the guests
-fetch metadata, `/ssh/ca` and the KRL from `https://portal.home.arpa`, so the
+fetch metadata, `/ssh/ca` and the KRL from `https://portal.ob.home.arpa`, so the
 CA must be trusted on the build host (above) and the name must resolve in the
 guests.
 
@@ -173,10 +176,10 @@ curl -s http://localhost:8404/stats | sed -e 's/<[^>]*>/ /g' | grep openbao
 The UI is served by the node, so it answers only while the node is in the
 rotation — the leader, as every other client. Two names reach the same
 listener: `localhost:8200` from the host (the port is published, and the LB's
-leaf carries `localhost`), and `openbao-lb.home.arpa:8200` from inside the
+leaf carries `localhost`), and `openbao-lb.ob.home.arpa:8200` from inside the
 compose project, where it is a Docker network alias the portal's plugin dials.
 That alias means nothing to the host's resolver: a browser there uses
-`localhost`, or adds `127.0.0.1 openbao-lb.home.arpa` itself.
+`localhost`, or adds `127.0.0.1 openbao-lb.ob.home.arpa` itself.
 
 ## Teardown
 
@@ -211,7 +214,7 @@ else.
   at every container start, so the bench's compose file sets them; otherwise a
   restart reverts the configuration to `example.com`.
 - The image's nginx vhosts are fixed to `*.example.com`, and an unknown Host
-  falls through to the portal vhost: `manager.home.arpa` is added to the
+  falls through to the portal vhost: `manager.ob.home.arpa` is added to the
   manager vhost at `up` (`Llng.serve_manager`).
 - The LB is in HTTP mode on 8200 and **keeps redirects away from the plugin**:
   only the active node passes the health check (`/v1/sys/health`, 429 on a

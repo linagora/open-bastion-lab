@@ -1,0 +1,12 @@
+# The portal on http://auth.example.com, and nothing else: no proxy, no TLS,
+# no OpenBao. The SSH CA key stays in the portal's configuration.
+
+[hosts]
+fleet = "three-backends"
+
+[services.portal]
+image = "yadd/lemonldap-ng-full:2.24.0-1-trixie"
+tls = false
+
+[services.packages]
+port = 8000

@@ -16,15 +16,15 @@ storage "raft" {
   # Every node knows every peer: a node that starts after the leader still
   # finds the cluster, and the one that started first retries until it exists.
   retry_join {
-    leader_api_addr     = "https://openbao-1.home.arpa:8200"
+    leader_api_addr     = "https://openbao-1.ob.home.arpa:8200"
     leader_ca_cert_file = "/tls/lab-ca.crt"
   }
   retry_join {
-    leader_api_addr     = "https://openbao-2.home.arpa:8200"
+    leader_api_addr     = "https://openbao-2.ob.home.arpa:8200"
     leader_ca_cert_file = "/tls/lab-ca.crt"
   }
   retry_join {
-    leader_api_addr     = "https://openbao-3.home.arpa:8200"
+    leader_api_addr     = "https://openbao-3.ob.home.arpa:8200"
     leader_ca_cert_file = "/tls/lab-ca.crt"
   }
 }
@@ -60,5 +60,5 @@ seal "static" {
   previous_key    = "file:///seal/previous.key"
 }
 
-api_addr     = "https://@NODE_NAME@.home.arpa:8200"
-cluster_addr = "https://@NODE_NAME@.home.arpa:8201"
+api_addr     = "https://@NODE_NAME@.ob.home.arpa:8200"
+cluster_addr = "https://@NODE_NAME@.ob.home.arpa:8201"

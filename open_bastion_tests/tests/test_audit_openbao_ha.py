@@ -3,14 +3,10 @@
 import pytest
 from pytest_bdd import scenario
 
-from open_bastion_tests.support.openbao import HA, backend
-
 # These scenarios assert the bench itself, so they need no guest; they still
-# belong to the auditor's run (`-m audit`). On the dev backend there is no
-# three-node cluster to assert, and they skip rather than fail a plain run.
-pytestmark = pytest.mark.skipif(
-    backend() != HA, reason="the auditor's bench runs with OB_OPENBAO=ha"
-)
+# belong to the auditor's run (`-m audit`). A lab that does not run the bench
+# is skipped at collection, before anything is started.
+pytestmark = pytest.mark.lab(tls=True, signing="ha")
 
 FEATURE = "audit_openbao_ha.feature"
 

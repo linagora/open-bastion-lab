@@ -14,7 +14,7 @@ set -eu
 state=/state
 secret=/secret
 audit=/audit
-addr=https://openbao-1.home.arpa:8200
+addr=https://openbao-1.ob.home.arpa:8200
 
 export BAO_ADDR=$addr
 export BAO_CACERT=/tls/lab-ca.crt
@@ -36,7 +36,7 @@ wait_for_node() {
 }
 
 node_unsealed() (
-    export BAO_ADDR="https://$1.home.arpa:8200"
+    export BAO_ADDR="https://$1.ob.home.arpa:8200"
     bao status -format=json 2>/dev/null | grep -q '"sealed": *false'
 )
 

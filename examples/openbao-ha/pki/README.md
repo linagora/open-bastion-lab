@@ -46,7 +46,7 @@ leaves are runtime artefacts:
 
 Each leaf carries its own name under `home.arpa`, `localhost` and `127.0.0.1`.
 The LB terminates TLS for the address a client dialed and re-encrypts to the
-node behind it, so `openbao-lb.home.arpa` is on the LB's leaf and on no node's.
+node behind it, so `openbao-lb.ob.home.arpa` is on the LB's leaf and on no node's.
 The portal leaf is the one leaf of the whole HTTPS frontend, so it also carries
-`manager.home.arpa` and the bridge address the fleet reaches it by. `<name>.pem`
+`manager.ob.home.arpa` and the bridge address the fleet reaches it by. `<name>.pem`
 holds the certificate and its key in the order HAProxy wants them.
