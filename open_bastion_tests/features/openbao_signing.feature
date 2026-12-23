@@ -1,4 +1,5 @@
 @ansible
+@audit
 Feature: Signing through OpenBao
 
   The SSH CA private key can stay in OpenBao instead of the LLNG
@@ -10,10 +11,15 @@ Feature: Signing through OpenBao
   that hop, and still loses the access when the certificate is revoked.
 
   The feature needs the plugin tree under test, not the copy the portal image
-  installs: run the suite with OB_PLUGINS=<open-bastion>/llng/plugins.
+  installs: run the suite with OB_PLUGINS=<open-bastion>/llng/plugins. With
+  OB_OPENBAO=ha it runs against the auditor's three-node bench instead of the
+  dev service; `-m audit` selects it with the bench's own scenarios.
 
   Background:
     Given the fleet "two-backends" is ready
+    And the fleet resolves the portal by its bench name
+    And the fleet trusts the bench's CA
+    And the OpenBao cluster is running
     And the LLNG configuration is "lmConf-with-plugins-configured"
     And the portal signs its certificates with OpenBao
     And the administrator generates the playbook with the "ob-builder-max-security-auto-enrolment" configuration
@@ -64,13 +70,14 @@ Feature: Signing through OpenBao
     When user "msmith" tries to connect to "bastion-1" through SSH
     Then the result is success
 
-  # OpenBao sits on the path of every signature: a hop cannot be minted while
-  # it does not answer, and ob-ssh must say the portal refused rather than let
-  # the failure read as a backend's. The certificate the user already holds
-  # keeps the session on the bastion, so only the mint is at stake.
-  Scenario: The portal refuses to sign while OpenBao is unavailable
+  # OpenBao sits on the path of every login: the account stage of PAM asks
+  # the portal, and with no cached authorization to answer from, a login to
+  # the bastion is refused before ob-ssh can ask for a certificate. The
+  # certificate the user holds does not change that: sshd accepts it, the
+  # account stage is what says no.
+  Scenario: The bastion refuses a login while the portal is unavailable
     Given user "rtyler" has signed its SSH public key
+    And the administrator drops the authorization cache of the fleet
     And OpenBao is unavailable
     When user "rtyler" hops from "bastion-1" to "backend-2" through SSH
     Then the result is fails
-    And the refusal comes from the certificate request

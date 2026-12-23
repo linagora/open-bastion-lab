@@ -8,11 +8,6 @@ artefacts, the real init, a fleet as a fleet (several machines,
 per-bastion server groups, `allowed_bastions`) and a portal whose
 policy changes.
 
-## Roadmap
-
-* A proxy to [proxmox](https://www.proxmox.com/en/) hypervisor
-* More fleets, more tests
-
 ## Pre-requisites
 
 * [uv](https://docs.astral.sh/uv/)
@@ -84,27 +79,6 @@ sudo chmod 0440 /var/lib/libvirt/images/debian-13-generic-amd64.qcow2
 ```
 No other command should require elevated privileges.
 
-### Build dev packages and serve locally
-
-At the root of a local clone of `open-bastion` Git repository:
-
-```bash
-./scripts/build-dev-deb
-sudo mkdir -p /srv/ob-lab && sudo chown ${USER}:${USER} /srv/ob-lab
-mv ../open-bastion*_0.*.deb /srv/ob-lab/
-cd /srv/ob-lab
-dpkg-scanpackages -m . /dev/null > Packages && gzip -kf Packages
-python3 -m http.server 8000 --directory /srv/ob-lab
-```
-
-See [scripts/refresh-lab-packages.sh](./scripts/refresh-lab-packages.sh) for a script that automates this
-under the hypothesis that the `open-bastion` Git repository is a sibling
-of the current repository.
-
-💡 In case port 8000 is already used, make sure to update the port in
-subsequent commands and configuration files, eg
-[examples/inventory-for-two-backends.yml](./examples/inventory-for-two-backends.yml).
-
 ## Automatic functional tests
 
 All the test material is located in [open_bastion_tests](./open_bastion_tests): scenarios in
@@ -126,6 +100,23 @@ container. Free the lab first (`ob-lab delete`, then `docker compose
 need, what they do and what they leave behind.
 
 ⏰ Test can be long to execute…
+
+One can run tests against an infrastructure where
+the SSH CA lives in OpenBao with:
+
+```bash
+OB_OPENBAO=dev pytest
+OB_OPENBAO=ha pytest
+```
+
+Here `OB_OPENBAO` names the OpenBao a run signs through:
+
+* `dev` for the in-memory service behind the portal's `openbao`
+   profile
+
+* `ha` for the bench matching the security analysis expectations; note
+  that it has additional runtime requirements, see [The auditor's
+  bench](#the-auditor-bench).
 
 To run a selection of scenarios, one can use their tags, eg `pytest -m
 ansible`, or use the corresponding tests with a command modeled as (it also prints the feature/scenario/step lines as they run):
@@ -235,98 +226,75 @@ Worth noting:
 
 ### LLNG
 
+#### Standalone  LLNG
+
 Make sure `/etc/hosts` contains a line:
 
 ```
 192.168.122.1 auth.example.com manager.example.com reload.example.com test1.example.com test2.example.com
 ```
 
-The `open-bastion` Git repository has demos one can use, eg:
+The lab's own portal is [examples/llng/docker-compose.yml](./examples/llng/docker-compose.yml): one LLNG
+container, the one the tests run and the one the fleet's features
+deploy against.
 
 ```bash
-pushd docker-demo-maxsec
-docker compose up -d
+docker compose -f examples/llng/docker-compose.yml up -d
 ```
 
-The LLNG provided by these demos have  the required plugins installed
-and are fully configured for different scenarios.
-
-For a bare LLNG, one can use
-[examples/llng/docker-compose.yml](./examples/llng/docker-compose.yml). Configuration ready to import are
-available in [examples/llng/with-two-oidc-rp](./examples/llng/with-two-oidc-rp).
-
-### OpenBao
-
-The SSH CA private key can live in OpenBao instead of the portal's
-configuration, the portal signing through its SSH secrets engine.
-[docker-compose.yml](./examples/llng/docker-compose.yml) carries one next to the
-portal, behind the `openbao` profile; it listens on 127.0.0.1:8200, and the
-commands below run the `bao` CLI against it:
+The configuration to import is in [examples/llng/with-two-oidc-rp](./examples/llng/with-two-oidc-rp) — the
+two OIDC RPs `pam-access` and `pam-bastion` are already declared in it:
 
 ```bash
-docker compose -f examples/llng/docker-compose.yml --profile openbao up -d --wait openbao
-
-export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=lab-openbao
-bao secrets enable ssh
-# ca.key is the keyPrivate of the portal's configuration
-ssh-keygen -y -f ca.key > ca.pub
-bao write ssh/config/ca private_key="$(cat ca.key)" public_key="$(cat ca.pub)"
+docker compose -f examples/llng/docker-compose.yml exec -T llng \
+    lemonldap-ng-cli -yes 1 restore - \
+    < examples/llng/with-two-oidc-rp/lmConf-with-plugins-configured.json
+docker compose -f examples/llng/docker-compose.yml exec -T llng \
+    lemonldap-ng-cli update-cache
 ```
 
-💡 The engine wants both halves or none: an empty `public_key` makes it
-generate a CA of its own, and the certificates it signs then match no server.
+The `open-bastion` repository also provides docker compose files, eg in
+`docker-demo-maxsec`.
 
-Then a role it signs with, and an AppRole limited to signing:
+#### The auditor's bench {#the-auditor-bench}
+
+This is an environment to check the claims made in the context of
+security analysis, where the SSH CA live inside OpenBao. It's made of
+Three OpenBao nodes under Raft, a load balancer in front of them, TLS
+on every hop and a static seal.
+
+The file [examples/openbao-ha/docker-compose.yml](./examples/openbao-ha/docker-compose.yml) completes the portal's
+compose project — declared by its own file, named by `up.sh`. The
+topology and the evidence to collect are in
+[docs/auditor-bench.md](./doc/auditor-bench.md).
+
+Add the bench's names to `/etc/hosts` (once):
+
+```
+127.0.0.1 portal.home.arpa
+127.0.0.1 manager.home.arpa
+```
+
+and trust the lab CA on this machine (once, as root), so that the host's own
+HTTPS calls to the bench verify:
 
 ```bash
-bao write ssh/roles/llng-portal - <<'EOF'
-{"key_type": "ca", "allow_user_certificates": true, "allowed_users": "*",
- "allow_user_key_ids": true, "allowed_critical_options": "source-address",
- "allowed_extensions": "",
- "default_extensions": {"permit-pty": "", "permit-agent-forwarding": "",
-   "permit-port-forwarding": "", "permit-X11-forwarding": "", "permit-user-rc": ""},
- "max_ttl": "8760h", "not_before_duration": "30s"}
-EOF
-bao policy write llng-portal-ssh - <<'EOF'
-path "ssh/sign/llng-portal" { capabilities = ["create", "update"] }
-EOF
-bao auth enable approle
-bao write auth/approle/role/llng-portal token_policies=llng-portal-ssh \
-  token_ttl=20m token_max_ttl=1h
-bao read -field=role_id auth/approle/role/llng-portal/role-id
-bao write -f -field=secret_id auth/approle/role/llng-portal/secret-id
+sudo install -m 0644 examples/openbao-ha/pki/lab-ca.crt \
+    /usr/local/share/ca-certificates/open-bastion-lab.crt
+sudo update-ca-certificates
 ```
 
-💡 `allow_user_key_ids` is not a detail: without it the key ID becomes the
-token's display name, and the plugin refuses the certificate.
+Then start the containers:
+```bash
+./examples/openbao-ha/up.sh
+./examples/openbao-ha/smoke.sh
+```
 
-Write the `secret_id` where the portal reads it, and give the portal the
-attributes of the mode:
+More details in [doc/openbao-ssh-ca.md](./doc/openbao-ssh-ca.md).
 
-| attribute                   | value                                  |
-|-----------------------------|----------------------------------------|
-| `sshCaSigner`               | `openbao`                              |
-| `sshCaOpenBaoUrl`           | `http://openbao:8200`                  |
-| `sshCaOpenBaoMount`         | `ssh`                                  |
-| `sshCaOpenBaoRole`          | `llng-portal`                          |
-| `sshCaOpenBaoAppRoleMount`  | `approle`                              |
-| `sshCaOpenBaoRoleId`        | the `role_id` read above               |
-| `sshCaOpenBaoSecretIdFile`  | `/etc/lemonldap-ng/openbao-secret-id`  |
+### Deploying `open-bastion`
 
-and remove `keyPrivate` from `keys.<sshCaKeyRef>`: `/ssh/ca` goes on serving
-the public half, which the KRL is built from, and `ob-builder` reads the CA
-from there.
-
-💡 The plugin refuses an `http://` URL unless `sshCaOpenBaoAllowHttp` is set:
-the bench above listens in clear, a deployment should not.
-
-💡 The signer ships with the `ssh-ca` plugin; a portal running the packaged
-plugins needs a release that carries it.
-
-From here the deployment is the usual one ([Shell](#shell), [Ansible](#ansible)):
-nothing on the hosts knows where the CA private key lives.
-
-### Shell
+#### Shell
 
 ```bash
 ob-builder --config ob-builder-max-security-manual-enrolment.yml \
@@ -340,7 +308,7 @@ ssh maintainer@192.168.122.2 'sudo /tmp/bootstrap-local-bastion.sh'
 Use `-F ./examples/ssh_config` when testing with users `dwho`,
 `rtyler`, etc.
 
-### Ansible
+#### Ansible
 
 Make sure the "known hosts" file is properly populated so user can
 connect through SSH to the `maintainer` account without password on any

@@ -48,6 +48,7 @@ markers = [
     "debug: configure the lab for debugging and wait on purpose",
     "ansible: a feature deploying the ob-builder Ansible tree",
     "installer: a feature deploying the self-extracting installers",
+    "audit: the auditor's bench, against the OpenBao cluster and the fleet",
 ]
 pythonpath = ["."]
 bdd_features_base_dir = "open_bastion_tests/features"

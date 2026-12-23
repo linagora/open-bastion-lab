@@ -37,11 +37,7 @@ from open_bastion_lab.model import Role
 from open_bastion_tests.support import guest_agent
 from open_bastion_tests.support.fleet import Fleet
 from open_bastion_tests.support.llng import Llng, Session
-from open_bastion_tests.support.deployment import (
-    Administrator,
-    apt_repository_url,
-    inventory_for,
-)
+from open_bastion_tests.support.deployment import Administrator, apt_repository_line
 
 LOGGER = logging.getLogger(__name__)
 
@@ -170,7 +166,7 @@ class InstallerBasedDeployment:
                 f"The {machine.type} installer has not been generated, so it "
                 f"cannot run on {host}"
             )
-        self.install_package(machine, inventory_for(fleet))
+        self.install_package(machine)
         guest_agent.write_text(
             machine.name, INSTALLER, installer.read_text(), mode=0o755
         )
@@ -266,9 +262,9 @@ class InstallerBasedDeployment:
         except guest_agent.AgentError:
             return f"no {INSTALLER_LOG} on the machine"
 
-    def install_package(self, machine: Machine, inventory: Path) -> None:
-        """Install open-bastion the way the inventory gives it to the fleet."""
-        entry = f"deb [trusted=yes] {apt_repository_url(inventory)} ./\n"
+    def install_package(self, machine: Machine) -> None:
+        """Install open-bastion from the repository the run chose."""
+        entry = f"{apt_repository_line()}\n"
         script = "\n".join(
             [
                 "set -e",

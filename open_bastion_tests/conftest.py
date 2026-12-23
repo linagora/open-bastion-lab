@@ -34,8 +34,20 @@ import urllib.request
 from open_bastion_tests.support import command
 from open_bastion_tests.support.fleet import Fleet, Labs, data
 from open_bastion_tests.support.llng import ADMIN_USER, COMPOSE_PROFILES, Llng, Session
-from open_bastion_tests.support.deployment import Administrator, apt_repository_url
-from open_bastion_tests.support.openbao import OpenBao
+from open_bastion_tests.support.deployment import (
+    Administrator,
+    LOCAL,
+    apt_repository_url,
+    apt_source,
+    warn_if_the_builder_differs,
+)
+from open_bastion_tests.support.openbao import (
+    HA,
+    HA_PORTAL_URL,
+    HaOpenBao,
+    OpenBao,
+    backend,
+)
 from open_bastion_tests.support.ssh import ServiceAccount, User
 
 MAINTAINER_KEY_NAME = "id_ob_tests_maintainer"
@@ -140,33 +152,37 @@ def packages_server() -> None:
 
     """
     url = apt_repository_url()
-    index = f"{url}/{PACKAGES_INDEX}"
-    try:
-        with urllib.request.urlopen(index, timeout=PACKAGES_TIMEOUT) as response:
-            body = response.read().decode(errors="replace")
-    except urllib.error.HTTPError as error:
-        pytest.fail(
-            f"The server at {url} answered {error.code} for {index}: it "
-            f'serves no APT index. Regenerate it, see "Build dev packages '
-            f'and serve locally" in README.md',
-            pytrace=False,
-        )
-    except (urllib.error.URLError, OSError) as error:
-        pytest.fail(
-            f"No package server at {url} ({error}): the fleet installs "
-            f"open-bastion from it and the tests do not start it. See "
-            f'"Build dev packages and serve locally" in README.md',
-            pytrace=False,
-        )
-    if PACKAGES_PACKAGE not in body:
-        pytest.fail(
-            f"The server at {url} serves an index without "
-            f"{PACKAGES_PACKAGE!r}: the fleet would have nothing to install. "
-            f'Republish the packages, see "Build dev packages and serve '
-            f'locally" in README.md',
-            pytrace=False,
-        )
-    LOGGER.info("The package server of the lab answers at %s", url)
+    if apt_source() == LOCAL:
+        index = f"{url}/{PACKAGES_INDEX}"
+        try:
+            with urllib.request.urlopen(index, timeout=PACKAGES_TIMEOUT) as response:
+                body = response.read().decode(errors="replace")
+        except urllib.error.HTTPError as error:
+            pytest.fail(
+                f"The server at {url} answered {error.code} for {index}: it "
+                f'serves no APT index. Regenerate it, see "Build dev packages '
+                f'and serve locally" in README.md',
+                pytrace=False,
+            )
+        except (urllib.error.URLError, OSError) as error:
+            pytest.fail(
+                f"No package server at {url} ({error}): the fleet installs "
+                f"open-bastion from it and the tests do not start it. See "
+                f'"Build dev packages and serve locally" in README.md',
+                pytrace=False,
+            )
+        if PACKAGES_PACKAGE not in body:
+            pytest.fail(
+                f"The server at {url} serves an index without "
+                f"{PACKAGES_PACKAGE!r}: the fleet would have nothing to install. "
+                f'Republish the packages, see "Build dev packages and serve '
+                f'locally" in README.md',
+                pytrace=False,
+            )
+        LOGGER.info("The package server of the lab answers at %s", url)
+    else:
+        LOGGER.info("The fleet installs open-bastion from %s", url)
+    warn_if_the_builder_differs()
 
 
 @pytest.fixture(scope="session")
@@ -255,14 +271,37 @@ def compose_down_command(llng: Llng) -> str:
     """The command that frees the portal's project, override and profiles in.
 
     A service started behind a compose profile is only removed when `down`
-    is given that profile, so the command names them all.
+    is given that profile, so the command names them all; the bench's file is
+    named too, because its services live in the same project.
 
     """
     files = f"-f {llng.compose_file}"
+    if llng.bench_compose_file is not None:
+        files += f" -f {llng.bench_compose_file}"
     if llng.override is not None:
         files += f" -f {llng.override}"
     profiles = " ".join(f"--profile {profile}" for profile in COMPOSE_PROFILES)
     return f"docker compose {files} {profiles} down -v"
+
+
+def _llng_for_the_backend(work_dir: Path) -> Llng:
+    """The portal as the backend under test serves it.
+
+    The bench terminates TLS at its load balancer and answers on its own
+    names, so the portal is created with the CA every request verifies and
+    the file that declares the bench. The dev backend is reached in clear, as
+    it always was.
+
+    """
+    if backend() == HA:
+        return Llng(
+            data("llng/docker-compose.yml"),
+            portal_url=HA_PORTAL_URL,
+            override=plugin_override(work_dir),
+            bench_compose_file=data("openbao-ha/docker-compose.yml"),
+            ca_file=data("openbao-ha/pki/lab-ca.crt"),
+        )
+    return Llng(data("llng/docker-compose.yml"), override=plugin_override(work_dir))
 
 
 @pytest.fixture(scope="session")
@@ -272,7 +311,7 @@ def llng(request: pytest.FixtureRequest, work_dir: Path) -> Iterator[Llng]:
     A run that failed leaves it up for inspection.
 
     """
-    llng = Llng(data("llng/docker-compose.yml"), override=plugin_override(work_dir))
+    llng = _llng_for_the_backend(work_dir)
     running = llng.running()
     if running:
         pytest.fail(
@@ -292,18 +331,31 @@ def llng(request: pytest.FixtureRequest, work_dir: Path) -> Iterator[Llng]:
 
 
 @pytest.fixture(scope="session")
-def openbao(llng: Llng) -> OpenBao:
-    """The OpenBao of the portal's compose project, started for the session.
+def openbao(llng: Llng) -> Iterator[OpenBao | HaOpenBao]:
+    """The OpenBao the feature signs through, started for the session.
 
-    It runs for the whole session, as the portal does: the AppRole the
-    scenarios sign with is provisioned once, and dev mode keeps it only as
-    long as the process. It sits behind a compose profile, so only a feature
-    asking for this fixture brings it up.
+    The dev backend is the in-memory service of the portal's compose project,
+    behind a profile: only a feature asking for this fixture brings it up. The
+    HA backend is the auditor's bench, whose three nodes and load balancer
+    join the same project.
 
     """
-    openbao = OpenBao(llng.compose_file)
-    openbao.up()
-    return openbao
+    if backend() == HA:
+        bench = HaOpenBao(
+            compose_files=[
+                llng.compose_file,
+                data("openbao-ha/docker-compose.yml"),
+            ],
+            pki=data("openbao-ha/pki"),
+            override=llng.override,
+        )
+        bench.up()
+        yield bench
+        return
+
+    dev = OpenBao(llng.compose_file)
+    dev.up()
+    yield dev
 
 
 @pytest.fixture
@@ -322,6 +374,28 @@ def openbao_paused(openbao: OpenBao) -> Iterator[None]:
 
 
 @pytest.fixture
+def bench_notes() -> dict[str, object]:
+    """What a scenario recorded from the bench, for the step that checks it."""
+    return {}
+
+
+@pytest.fixture
+def stopped_leader(
+    openbao: OpenBao | HaOpenBao, bench_notes: dict[str, object]
+) -> Iterator[None]:
+    """Start again whatever node a scenario stopped, when it is over.
+
+    A scenario that kills the leader proves the cluster keeps signing while it
+    is gone; the next one must find the bench whole.
+
+    """
+    yield
+    node = bench_notes.pop("stopped_node", None)
+    if node is not None and isinstance(openbao, HaOpenBao):
+        openbao.start_node(str(node))
+
+
+@pytest.fixture
 def portal_down(llng: Llng) -> Iterator[None]:
     """Stop the portal for the rest of the scenario, and bring it back.
 
@@ -336,15 +410,22 @@ def portal_down(llng: Llng) -> Iterator[None]:
 
 
 @pytest.fixture(scope="module")
-def administrator(module_dir: Path, maintainer_key: Path) -> Administrator:
+def administrator(module_dir: Path, maintainer_key: Path, llng: Llng) -> Administrator:
     """The administrator of a feature, holding what it built and played.
 
     It decides nothing: the steps name the configuration and the fleet, and
-    the artefacts are built once for the feature because the Background of
-    a feature runs again before each of its scenarios.
+    the artefacts are built once for the feature because the Background of a
+    feature runs again before each of its scenarios. The portal it builds for
+    is the one the run serves, so a feature behind TLS deploys against that
+    address and verifies it.
 
     """
-    return Administrator(module_dir, maintainer_key)
+    return Administrator(
+        module_dir,
+        maintainer_key,
+        portal_url=llng.portal_url,
+        verify_tls=llng.ca_file is not None,
+    )
 
 
 @pytest.fixture(scope="module")

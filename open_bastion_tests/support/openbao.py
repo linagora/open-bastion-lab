@@ -1,12 +1,14 @@
 """The OpenBao that holds the SSH CA private key, for sshCaSigner = openbao.
 
-The portal signs through OpenBao's SSH secrets engine when the plugin is
-configured for it; this module owns the OpenBao side: the container, the
-engine, the CA key it imports, the AppRole the portal authenticates with, and
-the configuration of the portal that points at them.
+The portal signs through OpenBao's SSH secrets engine when the plugin
+is configured for it; this module owns the OpenBao side: the
+container, the engine, the CA key it imports, the AppRole the portal
+authenticates with, and the configuration of the portal that points at
+them.
 
-Everything here is what an administrator would do with `bao` and the Manager
-by hand; the scenarios only ever see the result.
+Everything here is what an administrator would do with `bao` and the
+Manager by hand; the scenarios only ever see the result.
+
 """
 
 from dataclasses import dataclass
@@ -14,7 +16,12 @@ from pathlib import Path
 
 import json
 import logging
+import os
+import ssl
 import subprocess
+import time
+import urllib.error
+import urllib.request
 
 from open_bastion_tests.support import command
 
@@ -27,6 +34,21 @@ SSH_MOUNT = "ssh"
 ROLE = "llng-portal"
 APPROLE_MOUNT = "approle"
 POLICY = "llng-portal-ssh"
+
+# The two backends a feature can ask for. `dev` is the in-memory service of the
+# portal's compose project; `ha` is the three-node bench of examples/openbao-ha,
+# behind a load balancer and over TLS. OB_OPENBAO selects one for the run.
+BACKEND_VARIABLE = "OB_OPENBAO"
+DEV = "dev"
+HA = "ha"
+HA_NODES = ("openbao-1", "openbao-2", "openbao-3")
+HA_NETWORK = "open-bastion-tests_default"
+HA_PORTAL_URL = "https://portal.home.arpa"
+HA_MANAGER_NAME = "manager.home.arpa"
+# Where the bench's provisioner leaves the AppRole and the CA it generated.
+HA_STATE = "/state"
+HA_SECRET_ID_PATH = "/run/openbao/secret-id"
+HA_CA_FILE = "/etc/lemonldap-ng/lab-ca.crt"
 
 # Where the portal reads the AppRole secret_id from, inside its container.
 # The file path is what the plugin's README recommends: the value never lands
@@ -226,12 +248,365 @@ def hold_ca_key(portal_compose: Path, ca_private_key: str) -> Credentials:
     return OpenBao(portal_compose).provision(ca_private_key)
 
 
+def backend() -> str:
+    """The backend the run asked for, `dev` unless OB_OPENBAO says otherwise."""
+    value = os.environ.get(BACKEND_VARIABLE, DEV)
+    if value not in (DEV, HA):
+        raise RuntimeError(f"{BACKEND_VARIABLE}={value!r}: expected {DEV!r} or {HA!r}")
+    return value
+
+
+@dataclass
+class HaOpenBao:
+    """The auditor's bench: three Raft nodes, a load balancer, TLS, a static seal.
+
+    It is a second compose file of the portal's project, so the LB reaches the
+    portal by its service name and one `down` frees both. The provisioner
+    initializes the cluster once, generates the SSH CA inside it and writes
+    what the portal needs to a volume the two share.
+
+    """
+
+    compose_files: list[Path]
+    pki: Path
+    # The plugin mounts, when the run exercises unreleased code: the bench's
+    # `up` names the portal's file too, and a file set that differs from the
+    # one the portal was created with would recreate it without them.
+    override: Path | None = None
+
+    def _compose(
+        self, *args: str, stdin: str | None = None, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        arguments = ["docker", "compose"]
+        for file in self.compose_files:
+            arguments += ["-f", str(file)]
+        if self.override is not None:
+            arguments += ["-f", str(self.override)]
+        arguments += list(args)
+        result = command.run(arguments, stdin=stdin)
+        if check and result.returncode != 0:
+            raise RuntimeError(
+                f"docker compose {' '.join(args)} failed:\n"
+                f"{result.stdout}\n{result.stderr}"
+            )
+        return result
+
+    def _output(self, *args: str) -> str:
+        return self._compose(*args).stdout.strip()
+
+    def up(self) -> None:
+        """Issue the leaves, start the bench, and wait until it can sign.
+
+        The leaves are runtime artefacts: they are written at every `up`, and
+        the bind mounts of the nodes and the LB need them to exist before the
+        containers are created.
+
+        """
+        leaves = command.run([str(self.pki / "issue.sh")])
+        if leaves.returncode != 0:
+            raise RuntimeError(f"cannot issue the leaves:\n{leaves.stderr}")
+        self._compose("up", "-d")
+        self._wait_for_provisioner()
+        self.wait_for_cluster()
+        LOGGER.info("The OpenBao bench is up (%s)", ", ".join(HA_NODES))
+
+    def _wait_for_provisioner(self, timeout: float = 240.0) -> None:
+        """Wait until the one-shot provisioner exits successfully."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            identifiers = self._output("ps", "-a", "-q", "provisioner").split()
+            if identifiers:
+                state = command.run(
+                    [
+                        "docker",
+                        "inspect",
+                        "--format",
+                        "{{.State.Status}} {{.State.ExitCode}}",
+                        identifiers[0],
+                    ]
+                ).stdout.split()
+                if state and state[0] == "exited":
+                    if state[1] == "0":
+                        return
+                    logs = self._compose("logs", "--no-color", "provisioner")
+                    raise RuntimeError(
+                        f"the provisioner exited {state[1]}:\n{logs.stdout}"
+                    )
+            time.sleep(2)
+        raise RuntimeError("the provisioner never finished")
+
+    def status(self, node: str) -> dict[str, object]:
+        """What a node answers to `bao status`."""
+        result = self._compose(
+            "exec", "-T", node, "bao", "status", "-format=json", check=False
+        )
+        if result.returncode not in (0, 2):
+            raise RuntimeError(
+                f"bao status of {node} returned {result.returncode}: "
+                f"{result.stdout}{result.stderr}"
+            )
+        return json.loads(result.stdout)
+
+    def unsealed(self, node: str) -> bool:
+        status = self.status(node)
+        return bool(status.get("initialized")) and not bool(status.get("sealed"))
+
+    def wait_for_cluster(self, timeout: float = 180.0) -> None:
+        """Wait until every node is initialized and unsealed."""
+        deadline = time.monotonic() + timeout
+        for node in HA_NODES:
+            while True:
+                if self.unsealed(node):
+                    break
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"{node} never unsealed")
+                time.sleep(2)
+
+    def provision(
+        self, ca_private_key: str | None = None, *, ca_source: str = "generated"
+    ) -> Credentials:
+        """Answer the AppRole the provisioner created, once the CA is its own.
+
+        The bench generates the CA inside OpenBao and never imports one, which
+        is the claim under audit: a caller asking for the imported half is
+        asking for a different bench.
+
+        """
+        if ca_source != "generated":
+            raise ValueError(
+                f"the HA bench generates its CA, not {ca_source!r}: "
+                f"call provision(ca_source='generated')"
+            )
+        self.wait_for_cluster()
+        return self.credentials()
+
+    def root_token(self) -> str:
+        """The root token the provisioner wrote, for the operator's commands."""
+        return self._output("exec", "-T", "openbao-1", "cat", f"{HA_STATE}/root-token")
+
+    def credentials(self) -> Credentials:
+        """The AppRole the portal authenticates with."""
+        return Credentials(
+            role_id=self._output(
+                "exec", "-T", "openbao-1", "cat", f"{HA_STATE}/role-id"
+            ),
+            secret_id=self._output(
+                "exec", "-T", "openbao-1", "cat", "/secret/secret-id"
+            ),
+        )
+
+    def ca_public_key_line(self) -> str:
+        """The CA OpenBao generated, in the OpenSSH form `/ssh/ca` serves."""
+        return self._output(
+            "exec", "-T", "openbao-1", "cat", f"{HA_STATE}/ca-public-key"
+        )
+
+    def ca_public_key(self) -> str:
+        """The CA OpenBao generated, in the PEM form the configuration holds.
+
+        The plugin pins the CA public key in `keys/<ref>/keyPublic`, which is
+        PEM, while OpenBao serves the OpenSSH form. The conversion is the same
+        one the plugin does in the other direction.
+
+        """
+        result = command.run(
+            [command.which("ssh-keygen"), "-e", "-m", "PKCS8", "-f", "/dev/stdin"],
+            stdin=self.ca_public_key_line() + "\n",
+        )
+        if result.returncode != 0 or "BEGIN PUBLIC KEY" not in result.stdout:
+            raise RuntimeError(f"cannot convert the CA public key: {result.stderr}")
+        return result.stdout
+
+    def leader(self) -> str:
+        """The node that is active, as the cluster reports it.
+
+        `bao status` names the leader's API address rather than saying
+        "active": the node whose own address it is holds the leader's lock.
+
+        """
+        for node in HA_NODES:
+            try:
+                status = self.status(node)
+            except RuntimeError:
+                # A stopped node answers nothing: the leader is one of the
+                # others, which is the whole point of asking each of them.
+                continue
+            leader = str(status.get("leader_address") or "")
+            if status.get("initialized") and f"//{node}.home.arpa:" in leader:
+                return node
+        raise RuntimeError("the cluster has no active node")
+
+    def wait_for_leader(
+        self, previous: str | None = None, timeout: float = 90.0
+    ) -> str:
+        """Wait until a node holds the leader's lock, other than `previous`."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                leader = self.leader()
+            except RuntimeError:
+                leader = None
+            if leader is not None and leader != previous:
+                return leader
+            time.sleep(2)
+        raise RuntimeError(f"the cluster never elected a leader other than {previous}")
+
+    def wait_for_load_balancer(self, timeout: float = 90.0) -> None:
+        """Wait until the LB serves a healthy node again.
+
+        After the leader is stopped the LB keeps the dead node down until its
+        health check fails, then waits for the new leader to answer: a client
+        that asks in between gets a refused connection, which is not the
+        property under test.
+
+        """
+        url = "https://localhost:8200/v1/sys/health"
+        context = ssl.create_default_context(cafile=str(self.pki / "lab-ca.crt"))
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(url, timeout=5, context=context) as answer:
+                    if answer.status == 200:
+                        return
+            except (urllib.error.URLError, OSError):
+                pass
+            time.sleep(2)
+        raise RuntimeError("the load balancer never served a healthy node again")
+
+    def stop_node(self, node: str) -> None:
+        """Stop a node: the LB keeps the address, the cluster loses one member."""
+        self._compose("stop", node)
+
+    def start_node(self, node: str) -> None:
+        """Start a node again and wait until it has unsealed itself."""
+        self._compose("start", node)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            try:
+                if self.unsealed(node):
+                    return
+            except RuntimeError:
+                pass
+            time.sleep(2)
+        raise RuntimeError(f"{node} never unsealed after its restart")
+
+    def restart_node(self, node: str) -> None:
+        self.stop_node(node)
+        self.start_node(node)
+
+    def pause(self) -> None:
+        """Freeze the whole bench: connections are accepted and never answered."""
+        self._compose("pause", *HA_NODES, "openbao-lb")
+
+    def resume(self) -> None:
+        self._compose("unpause", *HA_NODES, "openbao-lb")
+        self.wait_for_cluster()
+
+    def bao(
+        self, *args: str, node: str = "openbao-1", token: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the OpenBao CLI in a node, as the caller's token would."""
+        environment = [f"BAO_TOKEN={token}"] if token is not None else []
+        return self._compose(
+            "exec",
+            "-T",
+            node,
+            "env",
+            *environment,
+            "bao",
+            *args,
+            check=False,
+        )
+
+    def approle_token(self) -> str:
+        """A token minted with the portal's AppRole, as the portal mints one."""
+        credentials = self.credentials()
+        result = self.bao(
+            "write",
+            "-field=token",
+            "auth/approle/login",
+            f"role_id={credentials.role_id}",
+            f"secret_id={credentials.secret_id}",
+        )
+        token = result.stdout.strip()
+        if result.returncode != 0 or not token:
+            raise RuntimeError(f"the AppRole did not log in: {result.stderr}")
+        return token
+
+    def audit_entries(self) -> list[dict[str, object]]:
+        """What the bench's audit device holds, one JSON object per line."""
+        for node in HA_NODES:
+            result = self._compose(
+                "exec", "-T", node, "cat", "/audit/audit.log", check=False
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                return [
+                    json.loads(line)
+                    for line in result.stdout.splitlines()
+                    if line.strip()
+                ]
+        raise RuntimeError("the audit log is empty or unreadable")
+
+    def audit_signatures(self, role: str = ROLE) -> int:
+        """How many signatures the audit device recorded for a role."""
+        path = f"{SSH_MOUNT}/sign/{role}"
+        count = 0
+        for entry in self.audit_entries():
+            request = entry.get("request")
+            if entry.get("type") != "request" or not isinstance(request, dict):
+                continue
+            if request.get("path") == path:
+                count += 1
+        return count
+
+    def rotate_seal(self) -> None:
+        """Rotate the static seal key and restart the nodes one at a time.
+
+        Each node restarts with the new current key and the old one as
+        previous_key, so it reads what the old key wrote; the cluster stays
+        available throughout, one member at a time.
+
+        """
+        self._compose(
+            "run",
+            "--rm",
+            "--no-deps",
+            "--entrypoint",
+            "sh",
+            "seal-init",
+            "/bench/rotate-seal.sh",
+        )
+        for node in HA_NODES:
+            self.restart_node(node)
+
+    def portal_address(self) -> str:
+        """The address the LB reaches the portal from, for trustedProxies."""
+        identifier = self._output("ps", "-q", "openbao-lb")
+        return command.run(
+            [
+                "docker",
+                "inspect",
+                "--format",
+                f'{{{{(index .NetworkSettings.Networks "{HA_NETWORK}").IPAddress}}}}',
+                identifier,
+            ]
+        ).stdout.strip()
+
+    def lb_address(self) -> str:
+        """The address the portal's plugin reaches the LB by, inside the network."""
+        return "openbao-lb.home.arpa"
+
+
 def portal_configuration(
     source: Path,
     target: Path,
     *,
     credentials: Credentials,
     url: str,
+    ca_source: str = "imported",
+    public_key: str | None = None,
+    ca_file: str | None = None,
+    secret_id_file: str = SECRET_ID_PATH,
 ) -> Path:
     """Write a copy of an LLNG configuration that signs through OpenBao.
 
@@ -240,6 +615,10 @@ def portal_configuration(
     removed, which is the point of the mode — and what makes the run prove
     the portal no longer holds it.
 
+    With `ca_source="generated"` the public half is the one OpenBao generated,
+    and the configuration is given it: the portal must pin what the signer
+    holds, or every certificate it signs is refused.
+
     """
     config = json.loads(source.read_text())
     key_ref = config.get("sshCaKeyRef")
@@ -247,27 +626,75 @@ def portal_configuration(
         raise ValueError(f"{source} names no sshCaKeyRef")
 
     private = config.get("keys", {}).get(key_ref, {}).pop("keyPrivate", None)
-    if not private:
+    if not private and ca_source == "imported":
         raise ValueError(f"{source} holds no private key for {key_ref} to move")
+    if ca_source == "generated":
+        if not public_key:
+            raise ValueError("ca_source='generated' needs the CA public key")
+        config["keys"][key_ref]["keyPublic"] = public_key
 
     config.update(
         {
             "sshCaSigner": "openbao",
             "sshCaOpenBaoUrl": url,
-            # The lab's OpenBao listens in clear, as a test bench does; the
-            # plugin refuses http:// without this opt-in.
-            "sshCaOpenBaoAllowHttp": 1,
             "sshCaOpenBaoMount": SSH_MOUNT,
             "sshCaOpenBaoRole": ROLE,
             "sshCaOpenBaoAppRoleMount": APPROLE_MOUNT,
             "sshCaOpenBaoRoleId": credentials.role_id,
-            "sshCaOpenBaoSecretIdFile": SECRET_ID_PATH,
+            "sshCaOpenBaoSecretIdFile": secret_id_file,
             "sshCaOpenBaoTimeout": 5,
+        }
+    )
+    if url.startswith("http://"):
+        # The lab's dev OpenBao listens in clear, as a test bench does; the
+        # plugin refuses http:// without this opt-in.
+        config["sshCaOpenBaoAllowHttp"] = 1
+    else:
+        config.pop("sshCaOpenBaoAllowHttp", None)
+    if ca_file:
+        config["sshCaOpenBaoCaFile"] = ca_file
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(config, indent=2) + "\n")
+    LOGGER.info("%s signs through OpenBao (%s)", target, url)
+    return target
+
+
+def https_portal_configuration(
+    source: Path,
+    target: Path,
+    *,
+    portal_url: str,
+) -> Path:
+    """Write a copy of an LLNG configuration served over TLS by a proxy.
+
+    The portal builds absolute URLs and sets its cookie from these values, so
+    they must name the address a browser dialed, not the container's.
+
+    No proxy trust is declared here: this LLNG version has no
+    `trustedProxies` attribute, and an import drops what the manager does not
+    declare. The vhosts are what tell the portal that TLS ended in front of it
+    (see :meth:`Llng.trust_the_proxy`).
+
+    """
+    config = json.loads(source.read_text())
+    config.update(
+        {
+            "domain": "home.arpa",
+            "portal": f"{portal_url}/",
+            # The issuer the portal stamps on its signed answers is this
+            # attribute, not `portal`: left at the image's example value the
+            # hosts refuse every answer ("unexpected issuer 'http://auth.
+            # example.com'"), and neither the collection nor the heartbeat
+            # can then do anything.
+            "oidcServiceMetaDataIssuer": portal_url,
+            "https": 1,
+            "securedCookie": 1,
         }
     )
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(config, indent=2) + "\n")
-    LOGGER.info("%s signs through OpenBao (%s)", target, url)
+    LOGGER.info("%s is served over TLS at %s", target, portal_url)
     return target
 
 

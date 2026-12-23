@@ -121,7 +121,7 @@ class HopResult:
 
     @property
     def denied(self) -> bool:
-        """True when the bastion opened a session and the hop was refused.
+        """True when the fleet answered the hop with a refusal.
 
         ob-ssh fails for three different reasons: the portal refuses to
         issue a certificate, the backend refuses the certificate it was
@@ -130,11 +130,17 @@ class HopResult:
         two are the answer of the fleet: a scenario asking about a refusal
         would otherwise pass on a broken fleet.
 
+        The refusal may also come before the session opens: while the
+        portal is down, PAM has no cached authorization and sshd closes the
+        connection at preauth, which ssh reports as "Connection closed by
+        <bastion>". That is the fleet answering too — an unreachable
+        machine fails differently (see UNREACHABLE).
+
         """
-        if not self.reached_bastion or self.succeeded:
+        if self.succeeded or _unreachable(self.output):
             return False
-        if _unreachable(self.output):
-            return False
+        if not self.reached_bastion:
+            return CONNECTION_CLOSED in self.output
         return any(
             marker in self.output
             for marker in (

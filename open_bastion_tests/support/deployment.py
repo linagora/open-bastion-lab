@@ -16,7 +16,11 @@ from pathlib import Path
 
 import json
 import logging
+import os
 import re
+import urllib.error
+import urllib.request
+import warnings
 
 from open_bastion_lab.model import Role
 
@@ -34,9 +38,11 @@ INVENTORY_KEY_PATTERN = re.compile(
 APT_SOURCES_PATTERN = re.compile(
     r"^(?P<indent>[ \t]*)ob_apt_sources_list_line:[ \t]*(?P<line>\S.*)$", re.MULTILINE
 )
-APT_URL_PATTERN = re.compile(r"https?://[^\s\"]+")
+APT_URL_LINE_PATTERN = re.compile(r"^apt_url:.*$", re.MULTILINE)
 TARGET_ROLE_PATTERN = re.compile(r"^target_role:.*$", re.MULTILINE)
 ALLOWED_BASTIONS_PATTERN = re.compile(r"^allowed_bastions:.*$", re.MULTILINE)
+PORTAL_URL_PATTERN = re.compile(r"^portal_url:.*$", re.MULTILINE)
+INSECURE_PATTERN = re.compile(r"^insecure:.*$", re.MULTILINE)
 
 PLAYBOOK = "site.yml"
 LOG = "ansible-playbook.log"
@@ -44,9 +50,30 @@ BUILD_LOG = "ob-builder.log"
 INSTALLERS = "shell"
 
 
-# Every inventory the tests own points the fleet at the same repository, the
-# lab's own; a check that runs before a feature named a fleet reads that one.
-LAB_INVENTORY = data("inventory-for-two-backends.yml")
+# Where the fleet installs open-bastion from. `official` is the published
+# repository; `local` is the one `scripts/refresh-lab-packages.sh` serves from
+# this machine ("Build dev packages and serve locally" in README.md). The tests
+# rewrite both the configuration's repository and the inventory's sources line,
+# so this is the only place that decides it.
+APT_SOURCE_VARIABLE = "OB_APT_SOURCE"
+OFFICIAL = "official"
+LOCAL = "local"
+APT_SOURCES = {
+    OFFICIAL: "https://linagora.github.io/open-bastion",
+    LOCAL: "http://192.168.122.1:8000",
+}
+
+# The two packages a run compares: the builder turns its own templates into the
+# playbook, the guests install the product from the repository.
+BUILDER_PACKAGE = "open-bastion-builder"
+PRODUCT_PACKAGE = "open-bastion"
+PACKAGES_INDEX = "Packages"
+PACKAGES_TIMEOUT = 10.0
+# The fleet the example configurations name, when a repository lays its index
+# out as a Debian archive rather than at its root.
+PACKAGES_SUITE = "trixie"
+PACKAGES_COMPONENT = "main"
+PACKAGES_ARCH = "amd64"
 
 
 def inventory_for(fleet: Fleet) -> Path:
@@ -59,22 +86,116 @@ def llng_configuration(name: str) -> Path:
     return data(f"llng/with-two-oidc-rp/{name}.json")
 
 
-def apt_repository_url(inventory: Path = LAB_INVENTORY) -> str:
-    """Base URL of the repository an inventory gives the fleet.
+def apt_source() -> str:
+    """The package source the run asked for, `official` unless the env says so."""
+    value = os.environ.get(APT_SOURCE_VARIABLE, OFFICIAL)
+    if value not in APT_SOURCES:
+        raise RuntimeError(
+            f"{APT_SOURCE_VARIABLE}={value!r}: expected {OFFICIAL!r} or {LOCAL!r}"
+        )
+    return value
 
-    Read from the inventory the machines are given, so a check of that
-    repository looks at the address they install from.
+
+def apt_repository_url() -> str:
+    """Base URL of the repository the fleet installs open-bastion from."""
+    return APT_SOURCES[apt_source()]
+
+
+def apt_repository_line() -> str:
+    """The sources.list line the fleet installs open-bastion from.
+
+    The lab's own repository is flat, `./`; the published one is a Debian
+    archive under `dists/`. Both are trusted rather than pinned to a keyring:
+    the lab is a test fleet, and `trusted=yes` is what its own repository
+    needs anyway.
 
     """
-    sources = APT_SOURCES_PATTERN.search(inventory.read_text())
-    if sources is None:
-        raise RuntimeError(f"No ob_apt_sources_list_line in {inventory}")
-    url = APT_URL_PATTERN.search(sources.group("line"))
-    if url is None:
-        raise RuntimeError(
-            f"No URL in {sources.group('line').strip()!r}, read from {inventory}"
-        )
-    return url.group(0).rstrip("/")
+    url = apt_repository_url()
+    if apt_source() == LOCAL:
+        return f"deb [trusted=yes] {url} ./"
+    return f"deb [trusted=yes] {url} {PACKAGES_SUITE} {PACKAGES_COMPONENT}"
+
+
+def _git_describe(version: str) -> str:
+    """The part of a package version a build tags: 0.1797952672~0.8.0 -> 0.8.0."""
+    return version.split("~", 1)[-1]
+
+
+def _installed_version(package: str) -> str | None:
+    result = command.run(["dpkg-query", "-W", "-f=${Version}", package])
+    version = result.stdout.strip()
+    return version if result.returncode == 0 and version else None
+
+
+def _served_index() -> str | None:
+    """The APT index of the repository the run installs from, None when unreadable.
+
+    Two layouts: the lab's own repository is flat (``Packages`` at its root),
+    the published one is a Debian archive. The suite, the component and the
+    architecture are the ones the example configurations name — a Debian
+    trixie fleet.
+
+    """
+    url = apt_repository_url()
+    for path in (
+        f"{url}/{PACKAGES_INDEX}",
+        f"{url}/dists/{PACKAGES_SUITE}/{PACKAGES_COMPONENT}"
+        f"/binary-{PACKAGES_ARCH}/{PACKAGES_INDEX}",
+    ):
+        try:
+            with urllib.request.urlopen(path, timeout=PACKAGES_TIMEOUT) as response:
+                return response.read().decode(errors="replace")
+        except urllib.error.HTTPError:
+            continue
+        except (urllib.error.URLError, OSError):
+            LOGGER.info("No APT index at %s: not comparing versions", path)
+            return None
+    LOGGER.info("No APT index at %s: not comparing versions", url)
+    return None
+
+
+def _served_version(package: str) -> str | None:
+    """The version the repository offers for a package, None when unreadable."""
+    body = _served_index()
+    if body is None:
+        return None
+    stanza = re.search(
+        rf"^Package: {re.escape(package)}$(?P<body>.*?)(?=^Package: |\Z)",
+        body,
+        re.MULTILINE | re.DOTALL,
+    )
+    if stanza is None:
+        return None
+    version = re.search(
+        r"^Version: (?P<version>\S+)$", stanza.group("body"), re.MULTILINE
+    )
+    return version.group("version") if version else None
+
+
+def warn_if_the_builder_differs() -> None:
+    """Say so when ob-builder here and the product served are two builds.
+
+    The builder writes the playbook from its own templates and the guests
+    install the product of the repository: a version apart, the play deploys
+    roles the tests are not written against, which no scenario reports as such.
+    Silent when either version is unreadable — a run may go without dpkg, or
+    before the repository answers.
+
+    """
+    builder = _installed_version(BUILDER_PACKAGE)
+    product = _served_version(PRODUCT_PACKAGE)
+    if builder is None or product is None:
+        return
+    if _git_describe(builder) == _git_describe(product):
+        return
+    message = (
+        f"{BUILDER_PACKAGE} {builder} is not {PRODUCT_PACKAGE} {product}, the "
+        f"version {apt_repository_url()} serves: the playbook comes from one "
+        f"tree and the hosts from another. Install the builder built from the "
+        f'same checkout, see "Build dev packages and serve locally" in README.md'
+    )
+    LOGGER.warning(message)
+    warnings.warn(message, stacklevel=1)
 
 
 @dataclass
@@ -123,12 +244,23 @@ class Administrator:
     key: Path
     playbooks: dict[str, Path]
     plays: dict[tuple[str, str], Play]
+    portal_url: str
+    verify_tls: bool
 
-    def __init__(self, work_dir: Path, key: Path):
+    def __init__(
+        self,
+        work_dir: Path,
+        key: Path,
+        *,
+        portal_url: str = PORTAL_URL,
+        verify_tls: bool = False,
+    ):
         self.work_dir = work_dir
         self.key = key
         self.playbooks = {}
         self.plays = {}
+        self.portal_url = portal_url
+        self.verify_tls = verify_tls
 
     def generate_playbook(self, configuration: str) -> Path:
         """Generate the playbook of a configuration, once.
@@ -313,7 +445,9 @@ class Administrator:
         """The configuration to build with, holding the key of the tests.
 
         The test owned copy holds a path that is only valid next to the
-        examples, so the key is written as an absolute path. The rest of the
+        examples, so the key is written as an absolute path. The portal is the
+        one the run serves — over TLS and on the bench's name when the auditor
+        plays that tier — and TLS verification follows it. The rest of the
         file is left untouched, comments included.
 
         """
@@ -323,6 +457,19 @@ class Administrator:
         )
         if count == 0:
             raise RuntimeError(f"No public_key_file to set in {source}")
+        text, count = PORTAL_URL_PATTERN.subn(f'portal_url: "{self.portal_url}"', text)
+        if count == 0:
+            raise RuntimeError(f"No portal_url to set in {source}")
+        text, count = INSECURE_PATTERN.subn(
+            f'insecure: "{"no" if self.verify_tls else "yes"}"', text
+        )
+        if count == 0:
+            raise RuntimeError(f"No insecure to set in {source}")
+        text, count = APT_URL_LINE_PATTERN.subn(
+            f'apt_url: "{apt_repository_url()}"', text
+        )
+        if count == 0:
+            raise RuntimeError(f"No apt_url to set in {source}")
         return text
 
     def _inventory(self, inventory: Path) -> Path:
@@ -333,6 +480,12 @@ class Administrator:
         )
         if count == 0:
             raise RuntimeError(f"No ansible_ssh_private_key_file in {inventory}")
+        text, count = APT_SOURCES_PATTERN.subn(
+            rf'\g<indent>ob_apt_sources_list_line: "{apt_repository_line()}"',
+            text,
+        )
+        if count == 0:
+            raise RuntimeError(f"No ob_apt_sources_list_line in {inventory}")
 
         path = self.work_dir / inventory.name
         path.write_text(text)

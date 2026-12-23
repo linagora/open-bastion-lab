@@ -6,7 +6,7 @@ import the configuration each scenario asks for.
 """
 
 from dataclasses import dataclass, field
-from http.cookiejar import CookieJar
+from http.cookiejar import Cookie, CookieJar
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,7 @@ import base64
 import json
 import logging
 import re
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -70,6 +71,9 @@ class Session:
     user: str
     cookie: str
     opener: urllib.request.OpenerDirector
+    # What a browser reads off the cookie: the portal sets Secure when it is
+    # configured for HTTPS, and the jar keeps the flag the header carried.
+    secure: bool = False
 
     def post(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
         request = urllib.request.Request(
@@ -78,8 +82,15 @@ class Session:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with self.opener.open(request, timeout=30) as response:
-            body = response.read().decode()
+        try:
+            with self.opener.open(request, timeout=30) as response:
+                body = response.read().decode()
+        except urllib.error.HTTPError as e:
+            # The portal's refusal is the interesting part: its body says why
+            # (a quota, a rate limit, a misconfiguration), and the status alone
+            # does not.
+            detail = e.read().decode(errors="replace")[:300]
+            raise LlngError(f"{url} answered {e.code}: {detail}") from e
         try:
             return json.loads(body)
         except json.JSONDecodeError as e:
@@ -98,6 +109,113 @@ class Llng:
     # file being named too: a file discovered by its default name is what a
     # single -f would silently drop.
     override: Path | None = None
+    # Further compose files of the same project, in order. The auditor's bench
+    # is one: it adds services to the portal's project rather than a project
+    # of its own, so the LB reaches the portal by its service name. It is only
+    # named when its profile is enabled (`down`), never by `up` or `restart`:
+    # compose refuses a project whose profiled service depends on one that is
+    # not enabled.
+    bench_compose_file: Path | None = None
+    # The CA that signed the portal's leaf, when the portal is served over
+    # HTTPS. Every request the tests make verifies it, as a browser would.
+    ca_file: Path | None = None
+
+    def ssl_context(self) -> ssl.SSLContext | None:
+        """The context a client verifies the portal with, if it speaks TLS."""
+        if self.ca_file is None:
+            return None
+        return ssl.create_default_context(cafile=str(self.ca_file))
+
+    def fetch(self, url: str) -> tuple[int, str]:
+        """What the portal answers at a URL, verifying its certificate."""
+        with urllib.request.urlopen(
+            url, timeout=30, context=self.ssl_context()
+        ) as response:
+            return response.status, response.read().decode(errors="replace")
+
+    def redirect(self, url: str) -> str | None:
+        """Where a URL sends an unauthenticated client, without following it.
+
+        A vhost that answers its own page and one that hands the client to
+        the portal look the same once redirects are followed: the manager
+        must answer the second, and the Location is what tells them apart.
+
+        """
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+                return None
+
+        opener = urllib.request.build_opener(
+            NoRedirect(),
+            *(
+                [urllib.request.HTTPSHandler(context=self.ssl_context())]
+                if self.ssl_context() is not None
+                else []
+            ),
+        )
+        try:
+            with opener.open(url, timeout=30) as response:
+                response.read()
+                return None
+        except urllib.error.HTTPError as error:
+            if error.code in (301, 302, 303, 307, 308):
+                return error.headers.get("Location")
+            raise LlngError(f"{url} answered {error.code}") from error
+
+    def trust_the_proxy(self) -> None:
+        """Tell the portal's vhosts that TLS ended at the proxy.
+
+        LLNG decides "HTTPS" from the CGI `HTTPS` variable, which nginx sets
+        from its own listener: behind a proxy that terminates TLS, it says
+        nothing, and a portal configured with `https = 1` answers every POST
+        with a redirect to the URL it thinks it was called on. The vhosts are
+        told what the browser dialed, for the portal and the manager alike.
+
+        """
+        marker = "fastcgi_param HTTPS on;"
+        vhosts = (
+            "/etc/nginx/sites-enabled/portal-nginx.conf",
+            "/etc/nginx/sites-enabled/z_manager-nginx.conf",
+            "/etc/nginx/sites-enabled/zz_manager-api-nginx.conf",
+        )
+        for path in vhosts:
+            text = self.read_file(path)
+            if marker in text or "include /etc/nginx/fastcgi_params;" not in text:
+                continue
+            self._exec(
+                "sed",
+                "-i",
+                "s|include /etc/nginx/fastcgi_params;|include /etc/nginx/fastcgi_params;"
+                "\\n    fastcgi_param HTTPS on;"
+                "\\n    fastcgi_param SERVER_PORT 443;|",
+                path,
+            )
+        self._exec("nginx", "-t")
+        self._exec("nginx", "-s", "reload")
+        LOGGER.info("The portal's vhosts trust the TLS proxy")
+
+    def serve_manager(self, name: str) -> None:
+        """Have the manager vhost answer another name as well.
+
+        The image's vhosts are fixed to `*.example.com`, and nginx answers a
+        Host no vhost names with its default server, which is the portal: a
+        bench on another domain would show the portal where the manager is
+        expected. The name is appended, so the image's own keeps answering.
+
+        """
+        path = "/etc/nginx/sites-enabled/z_manager-nginx.conf"
+        if name in self.read_file(path):
+            return
+        self._exec(
+            "sed",
+            "-i",
+            f"s/server_name manager.example.com;/server_name manager.example.com {name};/",
+            path,
+        )
+        self._exec("nginx", "-t")
+        self._exec("nginx", "-s", "reload")
+        LOGGER.info("The manager vhost answers %s", name)
 
     def session(self, user: str) -> Session | None:
         """The session of a user, opened at most once.
@@ -250,12 +368,28 @@ class Llng:
         self._wait_for_portal()
 
     def down(self) -> None:
+        """Remove the project, the bench's services and every profile's.
+
+        The bench is part of this project, so the command that frees the
+        portal frees it too — as long as the file that declares it is named
+        and its profile is given.
+
+        """
+        files = ["-f", str(self.compose_file)]
+        if self.bench_compose_file is not None:
+            files += ["-f", str(self.bench_compose_file)]
+        if self.override is not None:
+            files += ["-f", str(self.override)]
         profiles = [
             argument
             for profile in COMPOSE_PROFILES
             for argument in ("--profile", profile)
         ]
-        self._compose(*profiles, "down", "-v")
+        result = command.run(["docker", "compose", *files, *profiles, "down", "-v"])
+        if result.returncode != 0:
+            raise LlngError(
+                f"docker compose down failed:\n{result.stdout}\n{result.stderr}"
+            )
 
     def reload(self) -> None:
         """Have every worker serve the configuration last imported.
@@ -290,6 +424,12 @@ class Llng:
         """Import a configuration, the portal is left running on it."""
         config = json.loads(config_file.read_text())
         config["cfgNum"] = self._next_config_number()
+        if self.override is not None:
+            # The declarations the mounted plugin adds live in the container's
+            # own filesystem, not on a volume: anything that recreated the
+            # container since `up` lost them, and an import would drop every
+            # attribute they declare.
+            self._rebuild_manager_files()
         LOGGER.info("Restoring %s as configuration %s", config_file, config["cfgNum"])
 
         self._exec(
@@ -311,7 +451,9 @@ class Llng:
         url = f"{self.portal_url}/oauth2/jwks"
         for _ in range(JWKS_TRIES):
             try:
-                with urllib.request.urlopen(url, timeout=10) as response:
+                with urllib.request.urlopen(
+                    url, timeout=10, context=self.ssl_context()
+                ) as response:
                     keys = json.loads(response.read().decode()).get("keys", [])
             except (urllib.error.URLError, json.JSONDecodeError) as e:
                 LOGGER.debug("%s is not ready: %s", url, e)
@@ -325,7 +467,9 @@ class Llng:
         """Wait for the portal to answer again after a restart."""
         for _ in range(PORTAL_TRIES):
             try:
-                with urllib.request.urlopen(self.portal_url, timeout=5) as response:
+                with urllib.request.urlopen(
+                    self.portal_url, timeout=5, context=self.ssl_context()
+                ) as response:
                     if response.status == 200:
                         return
             except urllib.error.URLError as e:
@@ -342,7 +486,13 @@ class Llng:
 
         """
         jar = CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        handlers: list[urllib.request.BaseHandler] = [
+            urllib.request.HTTPCookieProcessor(jar)
+        ]
+        context = self.ssl_context()
+        if context is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=context))
+        opener = urllib.request.build_opener(*handlers)
         with opener.open(f"{self.portal_url}/", timeout=30) as response:
             form = response.read().decode()
         token = TOKEN_PATTERN.search(form)
@@ -370,8 +520,8 @@ class Llng:
         except urllib.error.HTTPError as e:
             raise LlngError(f"Login of {user} failed with {e.code}") from e
 
-        cookie = self._cookie(jar)
-        if cookie is None:
+        session_cookie = self._cookie(jar)
+        if session_cookie is None:
             LOGGER.info(
                 "User %s got no session, the portal answered from %s: %s",
                 user,
@@ -379,7 +529,12 @@ class Llng:
                 _message(answer),
             )
             return None
-        return Session(user=user, cookie=cookie, opener=opener)
+        return Session(
+            user=user,
+            cookie=f"{session_cookie.name}={session_cookie.value}",
+            opener=opener,
+            secure=bool(session_cookie.secure),
+        )
 
     def approve_device(self, session: Session, user_code: str) -> None:
         """Approve a device code, as the administrator would in a browser.
@@ -477,10 +632,11 @@ class Llng:
             raise LlngError(f"Portal refused to sign for {session.user}: {answer}")
         return certificate
 
-    def _cookie(self, jar: CookieJar) -> str | None:
+    def _cookie(self, jar: CookieJar) -> Cookie | None:
+        """The portal's session cookie, with the attributes the header set."""
         for cookie in jar:
             if cookie.name == "lemonldap":
-                return f"{cookie.name}={cookie.value}"
+                return cookie
         return None
 
     def latest_config_number(self) -> int:

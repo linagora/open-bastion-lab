@@ -1,0 +1,201 @@
+# The auditor's bench: three OpenBao nodes under Raft, a load balancer in
+# front, TLS on every hop, and a static seal so a node unseals itself.
+#
+# It is a second compose file for the portal's project, not a project of its
+# own: run it with the portal's file named first, so the LB reaches the portal
+# by its service name and the whole bench goes down with the portal:
+#
+#   ./up.sh           # then ./smoke.sh, and ./down.sh to free it
+#
+# Leaf certificates come from ./pki/issue.sh and are runtime artefacts; the
+# CA they are signed with is committed (see pki/README.md).
+#
+# Host paths are written for the portal's file being named first: compose
+# resolves them against the project directory, which is the directory of the
+# first -f file (examples/llng), not of this one. No service here sits behind a
+# profile, so naming the portal's file on its own — every command that is not
+# the bench's — starts the portal and nothing of this file.
+#
+# Paths inside the containers are top-level (/tls, /seal, /config, ...): a
+# volume cannot be mounted under a directory that is itself a read-only bind
+# mount, which is what the bench's scripts directory is.
+
+x-openbao: &openbao
+  image: openbao/openbao:2.7.3
+  # The named volumes are created root-owned and the image drops to uid 100
+  # before running the server: the bench writes its seal key, Raft data and
+  # audit log to those volumes, so it stays root (BAO_SKIP_DROP_ROOT, which
+  # the image's entrypoint honours) rather than chowning every volume.
+  user: "0:0"
+  environment:
+    - BAO_SKIP_DROP_ROOT=1
+  cap_add:
+    - IPC_LOCK
+  restart: unless-stopped
+
+services:
+  # The portal's init rewrites `domain` and `portal` from these at every
+  # container start, with the image's own `example.com` defaults otherwise:
+  # the bench must tell it the address a browser dialed, or the configuration
+  # it was given is overwritten at the first restart.
+  llng:
+    environment:
+      - SSODOMAIN=home.arpa
+      - PORTAL=https://portal.home.arpa/
+
+  # Generates the static seal key and renders one configuration per node.
+  # The seal stanza's key ids are in the configuration, so a rotation rewrites
+  # it; that is why it is a rendered file rather than the committed template.
+  seal-init:
+    <<: *openbao
+    restart: "no"
+    entrypoint: ["/bin/sh", "/bench/render-config.sh"]
+    volumes:
+      - ../openbao-ha/openbao:/bench:ro
+      - seal:/seal
+      - config:/config
+    environment:
+      - OPENBAO_NODES=openbao-1 openbao-2 openbao-3
+
+  openbao-1:
+    <<: *openbao
+    command: ["server", "-config=/config/openbao-1.hcl"]
+    depends_on:
+      seal-init:
+        condition: service_completed_successfully
+    volumes:
+      - ../openbao-ha/openbao:/bench:ro
+      - ../openbao-ha/pki/lab-ca.crt:/tls/lab-ca.crt:ro
+      - ../openbao-ha/pki/leaves/openbao-1.crt:/tls/node.crt:ro
+      - ../openbao-ha/pki/leaves/openbao-1.key:/tls/node.key:ro
+      - seal:/seal
+      - config:/config
+      - state:/state:ro
+      - audit:/audit
+      - openbao-ha-secret:/secret:ro
+      - openbao-1-data:/data
+    environment: &node-environment
+      # The CLI of a node talks to that node over TLS, by an address its own
+      # certificate carries.
+      - BAO_ADDR=https://127.0.0.1:8200
+      - BAO_CACERT=/tls/lab-ca.crt
+      - BAO_SKIP_DROP_ROOT=1
+    healthcheck: &node-healthcheck
+      # Exit 2 means "sealed": a node that has not joined yet is not healthy,
+      # which is what `docker ps` should show while the cluster comes up.
+      test: ["CMD", "bao", "status"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    networks:
+      default:
+        aliases:
+          - openbao-1.home.arpa
+
+  openbao-2:
+    <<: *openbao
+    command: ["server", "-config=/config/openbao-2.hcl"]
+    depends_on:
+      seal-init:
+        condition: service_completed_successfully
+    volumes:
+      - ../openbao-ha/openbao:/bench:ro
+      - ../openbao-ha/pki/lab-ca.crt:/tls/lab-ca.crt:ro
+      - ../openbao-ha/pki/leaves/openbao-2.crt:/tls/node.crt:ro
+      - ../openbao-ha/pki/leaves/openbao-2.key:/tls/node.key:ro
+      - seal:/seal
+      - config:/config
+      - state:/state:ro
+      - audit:/audit
+      - openbao-ha-secret:/secret:ro
+      - openbao-2-data:/data
+    environment: *node-environment
+    healthcheck: *node-healthcheck
+    networks:
+      default:
+        aliases:
+          - openbao-2.home.arpa
+
+  openbao-3:
+    <<: *openbao
+    command: ["server", "-config=/config/openbao-3.hcl"]
+    depends_on:
+      seal-init:
+        condition: service_completed_successfully
+    volumes:
+      - ../openbao-ha/openbao:/bench:ro
+      - ../openbao-ha/pki/lab-ca.crt:/tls/lab-ca.crt:ro
+      - ../openbao-ha/pki/leaves/openbao-3.crt:/tls/node.crt:ro
+      - ../openbao-ha/pki/leaves/openbao-3.key:/tls/node.key:ro
+      - seal:/seal
+      - config:/config
+      - state:/state:ro
+      - audit:/audit
+      - openbao-ha-secret:/secret:ro
+      - openbao-3-data:/data
+    environment: *node-environment
+    healthcheck: *node-healthcheck
+    networks:
+      default:
+        aliases:
+          - openbao-3.home.arpa
+
+  # 8200 forwards TLS untouched to a node (the node's certificate is what a
+  # client checks, hence the LB's name in every node leaf); 443 terminates the
+  # portal's TLS and tells LLNG the request arrived over HTTPS.
+  openbao-lb:
+    image: haproxy:3.2-alpine
+    depends_on:
+      - openbao-1
+      - openbao-2
+      - openbao-3
+    ports:
+      - "8200:8200"
+      - "443:443"
+      - "8404:8404"
+    volumes:
+      - ../openbao-ha/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ../openbao-ha/pki/lab-ca.crt:/usr/local/etc/haproxy/lab-ca.crt:ro
+      - ../openbao-ha/pki/leaves/openbao-lb.pem:/usr/local/etc/haproxy/openbao-lb.pem:ro
+      - ../openbao-ha/pki/leaves/portal.pem:/usr/local/etc/haproxy/portal.pem:ro
+    networks:
+      default:
+        aliases:
+          - openbao-lb.home.arpa
+    healthcheck:
+      test: ["CMD", "haproxy", "-c", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # Initializes the cluster once, then provisions what the portal needs. Its
+  # state — root token, recovery keys, CA public key — lives on a volume, so
+  # the bench is provisioned once and the portal reads the AppRole from the
+  # volume it shares with this container.
+  provisioner:
+    <<: *openbao
+    restart: "no"
+    depends_on:
+      - openbao-1
+      - openbao-2
+      - openbao-3
+      - openbao-lb
+    entrypoint: ["/bin/sh", "/bench/provision.sh"]
+    volumes:
+      - ../openbao-ha/openbao:/bench:ro
+      - ../openbao-ha/pki/lab-ca.crt:/tls/lab-ca.crt:ro
+      - seal:/seal
+      - state:/state
+      - audit:/audit
+      - openbao-ha-secret:/secret
+
+volumes:
+  seal:
+  config:
+  state:
+  audit:
+  # Read by the portal's SSH CA plugin, mounted in the portal's service too.
+  openbao-ha-secret:
+  openbao-1-data:
+  openbao-2-data:
+  openbao-3-data:

@@ -41,9 +41,6 @@ The tests take the lab over, so the environment has to be free:
   down -v`;
 * port 80 of the host serves the LLNG container of the tests, so stop any
   other portal;
-* the package server of the lab
-  ([Build dev packages and serve locally](../README.md#build-dev-packages-and-serve-locally))
-  must be up.
 
 They bring their own SSH key: `id_ob_tests_maintainer` is generated in their
 working directory and deployed to the `maintainer` account of the machines,
@@ -52,26 +49,38 @@ so nothing here depends on the keys of whoever runs them. The
 to look at the machines during a run.
 
 A feature can also run unreleased plugin code. `OB_PLUGINS` names the
-`plugins/` directory to take it from — a PR worktree, typically — and the
-portal mounts that plugin's files over the copies the image installs, sources
-and manager overrides alike:
+`plugins/` directory to take it from — a PR worktree, typically — and
+the portal mounts that plugin's files over the copies the image
+installs, sources and manager overrides alike:
 
 ```bash
 OB_PLUGINS=/path/to/open-bastion/llng/plugins \
   pytest open_bastion_tests/tests/test_openbao_signing.py
 ```
 
-The overrides come along because the portal rebuilds its manager files when it
-starts, and a configuration attribute no override declares is dropped when a
-configuration is imported: without them, a mounted plugin starts with its new
-settings missing. Left unset, `OB_PLUGINS` changes nothing and the image's
-released plugins run, which is what the rest of the suite expects.
+The overrides come along because the portal rebuilds its manager files
+when it starts, and a configuration attribute no override declares is
+dropped when a configuration is imported: without them, a mounted
+plugin starts with its new settings missing. Left unset, `OB_PLUGINS`
+changes nothing and the image's released plugins run, which is what
+the rest of the suite expects.
 
+`OB_APT_SOURCE` picks the repository the fleet installs `open-bastion`
+from:
+
+*  `official` is the default, `https://linagora.github.io/open-bastion`
+
+* `local`, use the development repository
+  `scripts/refresh-lab-packages.sh` served from this machine (see
+  [Build dev packages and serve
+  locally](../README.md#build-dev-packages-and-serve-locally))
+  
 ## What a run does
 
 Creating the fleet, deploying open-bastion on it and enrolling it take
-minutes, so a fleet is created once, restored at the start of each feature,
-and what a feature builds or deploys is kept for its scenarios:
+minutes, so a fleet is created once, restored at the start of each
+feature, and what a feature builds or deploys is kept for its
+scenarios:
 
 |Scope   |Fixture                                            |Work                                                                                               |
 |--------|---------------------------------------------------|---------------------------------------------------------------------------------------------------|

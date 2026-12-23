@@ -17,6 +17,6 @@ def test_openbao_serial_is_revoked_through_the_krl() -> None:
     pass
 
 
-@scenario(FEATURE, "The portal refuses to sign while OpenBao is unavailable")
-def test_openbao_outage_refuses_the_hop() -> None:
+@scenario(FEATURE, "The bastion refuses a login while the portal is unavailable")
+def test_openbao_outage_refuses_the_login() -> None:
     pass

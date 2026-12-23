@@ -1,7 +1,7 @@
 name: open-bastion-tests
 services:
   llng:
-    image: yadd/lemonldap-ng-full:exp
+    image: yadd/lemonldap-ng-full:2.24.0-1-trixie
     environment:
       - LOGGER=stderr
       - USERLOGGER=stderr
@@ -17,6 +17,12 @@ services:
       - conf-data:/var/lib/lemonldap-ng/conf
       - sessions-data:/var/lib/lemonldap-ng/sessions
       - psessions-data:/var/lib/lemonldap-ng/psessions
+      # The auditor's bench (examples/openbao-ha): the plugin trusts the lab CA
+      # to reach OpenBao, and reads its AppRole secret_id from the volume the
+      # provisioner writes. Both are absent from a plain run and change
+      # nothing there.
+      - ../openbao-ha/pki/lab-ca.crt:/etc/lemonldap-ng/lab-ca.crt:ro
+      - openbao-ha-secret:/run/openbao
 
   # Holds the SSH CA private key when the portal signs with sshCaSigner =
   # openbao. Dev mode keeps everything in memory, so the AppRole the tests
@@ -54,3 +60,6 @@ volumes:
   conf-data:
   sessions-data:
   psessions-data:
+  # Declared here and in examples/openbao-ha/docker-compose.yml: the bench's
+  # provisioner writes the AppRole secret_id into it, the portal reads it.
+  openbao-ha-secret:

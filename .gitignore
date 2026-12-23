@@ -17,3 +17,8 @@ __pycache__
 
 # testing unreleased LLNG plugin code
 /examples/docker-compose.override.yml
+
+# The auditor's bench: leaves and the CA's serial are runtime artefacts, the
+# CA itself is committed on purpose (see pki/README.md).
+/examples/openbao-ha/pki/leaves/
+/examples/openbao-ha/pki/lab-ca.srl
