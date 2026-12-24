@@ -1,10 +1,10 @@
 #!/bin/sh
-# Serve the bench's LLNG configuration: the two RP export, pointed at the
+# Serve the stack's LLNG configuration: the two RP export, pointed at the
 # portal's TLS name and signing through the cluster.
 #
 # The export carries every stable value. Two are made afresh at each `up` —
 # the AppRole's role_id and the CA public key the cluster generated — so this
-# script reads them from the bench's state and writes the configuration it
+# script reads them from the stack's state and writes the configuration it
 # imports: examples/openbao-ha/lmConf.json.
 #
 #   serve-llng.sh

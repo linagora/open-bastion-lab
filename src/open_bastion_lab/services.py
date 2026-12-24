@@ -77,7 +77,7 @@ class Services:
             LOGGER.info("Lab %s declares no services", self.config.lab)
             return 0
         if self.config.services.bench:
-            # The bench's entry point issues the leaf certificates the nodes
+            # The stack's entry point issues the leaf certificates the nodes
             # mount, then waits for the provisioner to have unsealed them.
             return subprocess.call([str(self.examples / BENCH_ENTRYPOINT)])
         return self.compose("up", "-d", "--wait", override=override)
@@ -85,9 +85,9 @@ class Services:
     def down(self, override: Path | None = None) -> int:
         """Free the project the declared services live in.
 
-        The compose project is one whatever the lab: naming the bench's file is
+        The compose project is one whatever the lab: naming the stack's file is
         what lets `down` remove a service started behind a profile too. So this
-        frees the portal and the bench, and says so.
+        frees the portal and the stack, and says so.
 
         """
         if not self.config.services.portal:

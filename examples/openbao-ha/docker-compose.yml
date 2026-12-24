@@ -1,9 +1,9 @@
-# The auditor's bench: three OpenBao nodes under Raft, a load balancer in
+# The OpenBao HA stack: three OpenBao nodes under Raft, a load balancer in
 # front, TLS on every hop, and a static seal so a node unseals itself.
 #
 # It is a second compose file for the portal's project, not a project of its
 # own: run it with the portal's file named first, so the LB reaches the portal
-# by its service name and the whole bench goes down with the portal:
+# by its service name and the whole stack goes down with the portal:
 #
 #   ./up.sh           # then ./smoke.sh, and ./down.sh to free it
 #
@@ -14,16 +14,16 @@
 # resolves them against the project directory, which is the directory of the
 # first -f file (examples/llng), not of this one. No service here sits behind a
 # profile, so naming the portal's file on its own — every command that is not
-# the bench's — starts the portal and nothing of this file.
+# the stack's — starts the portal and nothing of this file.
 #
 # Paths inside the containers are top-level (/tls, /seal, /config, ...): a
 # volume cannot be mounted under a directory that is itself a read-only bind
-# mount, which is what the bench's scripts directory is.
+# mount, which is what the stack's scripts directory is.
 
 x-openbao: &openbao
   image: openbao/openbao:2.7.3
   # The named volumes are created root-owned and the image drops to uid 100
-  # before running the server: the bench writes its seal key, Raft data and
+  # before running the server: the stack writes its seal key, Raft data and
   # audit log to those volumes, so it stays root (BAO_SKIP_DROP_ROOT, which
   # the image's entrypoint honours) rather than chowning every volume.
   user: "0:0"
@@ -36,7 +36,7 @@ x-openbao: &openbao
 services:
   # The portal's init rewrites `domain` and `portal` from these at every
   # container start, with the image's own `example.com` defaults otherwise:
-  # the bench must tell it the address a browser dialed, or the configuration
+  # the stack must tell it the address a browser dialed, or the configuration
   # it was given is overwritten at the first restart.
   llng:
     environment:
@@ -170,7 +170,7 @@ services:
 
   # Initializes the cluster once, then provisions what the portal needs. Its
   # state — root token, recovery keys, CA public key — lives on a volume, so
-  # the bench is provisioned once and the portal reads the AppRole from the
+  # the stack is provisioned once and the portal reads the AppRole from the
   # volume it shares with this container.
   provisioner:
     <<: *openbao

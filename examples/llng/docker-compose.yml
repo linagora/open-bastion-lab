@@ -17,7 +17,7 @@ services:
       - conf-data:/var/lib/lemonldap-ng/conf
       - sessions-data:/var/lib/lemonldap-ng/sessions
       - psessions-data:/var/lib/lemonldap-ng/psessions
-      # The auditor's bench (examples/openbao-ha): the plugin trusts the lab CA
+      # The OpenBao HA stack (examples/openbao-ha): the plugin trusts the lab CA
       # to reach OpenBao, and reads its AppRole secret_id from the volume the
       # provisioner writes. Both are absent from a plain run and change
       # nothing there.
@@ -60,6 +60,6 @@ volumes:
   conf-data:
   sessions-data:
   psessions-data:
-  # Declared here and in examples/openbao-ha/docker-compose.yml: the bench's
+  # Declared here and in examples/openbao-ha/docker-compose.yml: the stack's
   # provisioner writes the AppRole secret_id into it, the portal reads it.
   openbao-ha-secret:

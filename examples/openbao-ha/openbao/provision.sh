@@ -1,7 +1,7 @@
 #!/bin/sh
 # Initialize the cluster once, then provision what the portal signs through.
 #
-# Runs in the `provisioner` service of the bench. It talks to openbao-1
+# Runs in the `provisioner` service of the stack. It talks to openbao-1
 # directly: the load balancer only forwards to nodes whose health check
 # answers, and a sealed, uninitialized node does not — which is precisely the
 # state this container exists to leave behind.
@@ -76,7 +76,7 @@ for node in openbao-1 openbao-2 openbao-3; do
 done
 
 # The audit device is declared in node.hcl: OpenBao 2.x refuses to enable one
-# through the API. Its presence is asserted here so a bench that lost the
+# through the API. Its presence is asserted here so a stack that lost the
 # stanza fails loudly rather than passing every signature count at zero.
 if ! bao audit list 2>/dev/null | grep -q '^bench/'; then
     log "the declarative audit device file/bench is not enabled"
@@ -144,12 +144,12 @@ chmod 0644 "$state/role-id"
 
 # The portal reads this file from a volume the two containers share: the
 # secret never lands in the LLNG configuration, which every node and every
-# backup holds. The bench does not model the ownership a real deployment
+# backup holds. The stack does not model the ownership a real deployment
 # would give it (the portal's worker user); 0644 is what a shared lab volume
 # needs.
 bao write -f -field=secret_id auth/approle/role/llng-portal/secret-id \
     >"$secret/secret-id"
 chmod 0644 "$secret/secret-id"
 
-log "the bench is provisioned"
+log "the stack is provisioned"
 bao operator raft list-peers

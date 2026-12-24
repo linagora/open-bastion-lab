@@ -64,7 +64,7 @@ The tests take the lab over, so the environment has to be free:
   examples/llng/docker-compose.yml -f examples/openbao-ha/docker-compose.yml
   --profile openbao down -v` is what it runs;
 * port 80 of the host serves the LLNG container of a lab without TLS, port 443
-  the bench's proxy of a lab with it, so stop any other portal;
+  the proxy of a lab with it, so stop any other portal;
 
 They bring their own SSH key: `id_ob_tests_maintainer` is generated in their
 working directory and deployed to the `maintainer` account of the machines,

@@ -1,10 +1,10 @@
 #!/bin/sh
-# Start the auditor's bench.
+# Start the OpenBao HA stack.
 #
 # The portal's file is named first on purpose: compose resolves every
 # host path against the project directory, which is the directory of
-# the first -f file.  The bench's mounts are written for that
-# (../openbao-ha/...), which is also why the bench cannot simply be a
+# the first -f file.  The stack's mounts are written for that
+# (../openbao-ha/...), which is also why the stack cannot simply be a
 # profile of the portal's file.
 set -eu
 
@@ -23,6 +23,6 @@ compose() {
 compose up -d
 
 # The provisioner initializes the cluster once, unseals the nodes and
-# writes the AppRole the portal reads: the bench is whole when it
+# writes the AppRole the portal reads: the stack is whole when it
 # exits 0.
 compose wait provisioner

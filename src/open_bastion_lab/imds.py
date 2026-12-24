@@ -23,7 +23,7 @@ CLOUD_CONFIG_HEADER = "#cloud-config"
 
 # The lab CA, relative to the examples directory a lab names: the certificate
 # the host is told to trust once, and the one a guest must trust to reach the
-# bench that serves the portal over TLS.
+# OpenBao HA stack that serves the portal over TLS.
 CA_CERTIFICATE = Path("openbao-ha", "pki", "lab-ca.crt")
 # Where Debian's update-ca-certificates reads a trust anchor from.
 CA_INSTALLED = "/usr/local/share/ca-certificates/open-bastion-lab.crt"

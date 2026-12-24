@@ -1,5 +1,5 @@
 #!/bin/sh
-# Issue the bench's leaf certificates with the committed lab CA.
+# Issue the stack's leaf certificates with the committed lab CA.
 #
 # The leaves are runtime artefacts: they are written at every `up` and
 # never committed. The CA is the stable anchor, the leaves are what
@@ -7,7 +7,7 @@
 #
 #   issue.sh [--dir DIR] [NAME...]
 #
-# With no NAME, the bench's own set is issued. A name outside the CA's name
+# With no NAME, the stack's own set is issued. A name outside the CA's name
 # constraints is refused before anything is signed: the CA cannot vouch for a
 # real name, and a leaf it should not have signed must not exist.
 set -eu
@@ -38,7 +38,7 @@ done
 
 mkdir -p "$dir"
 
-# The SANs of a leaf, by the name the bench gives it. Each endpoint
+# The SANs of a leaf, by the name the stack gives it. Each endpoint
 # carries its own name: the LB terminates TLS for the name a client
 # dialed and speaks TLS to the node behind it, so neither presents the
 # other's certificate.

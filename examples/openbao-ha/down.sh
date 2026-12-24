@@ -1,8 +1,8 @@
 #!/bin/sh
-# Free the auditor's bench with one command.
+# Free the OpenBao HA stack with one command.
 #
 # A service behind a compose profile is removed only when `down` is given that
-# profile, so the portal's dev OpenBao and the bench are both named.
+# profile, so the portal's dev OpenBao and the stack are both named.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)

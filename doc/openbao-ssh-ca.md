@@ -5,10 +5,11 @@ configuration: the portal asks OpenBao's SSH secrets engine to sign, and holds
 no key of its own. This page does it by hand on the lab's dev OpenBao — one
 container next to the portal — and leaves the deployment as usual.
 
-[The auditor's bench](../README.md#llng-with-two-rps-consuming-openbao-ha)
-runs the same mode on an infrastructure to inspect: three Raft nodes behind a
-load balancer, TLS on every hop, and a CA generated inside OpenBao instead of
-imported.
+The `two-backends-llng-openbao-ha` lab runs the same mode on an
+infrastructure to inspect
+([README](../README.md#llng-with-two-rps-consuming-openbao-ha)): three Raft
+nodes behind a load balancer, TLS on every hop, and a CA generated inside
+OpenBao instead of imported.
 
 ## Start the dev OpenBao
 

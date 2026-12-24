@@ -1,5 +1,5 @@
 #!/bin/sh
-# The bench's smoke test: the three nodes are unsealed, the load balancer
+# The stack's smoke test: the three nodes are unsealed, the load balancer
 # answers over TLS, and one certificate is signed through it with the portal's
 # AppRole. Run it after `up`; it needs nothing but the stack and curl.
 set -eu
@@ -55,4 +55,4 @@ signed=$(sed -n 's/.*"signed_key":"\([^"]*\)".*/\1/p' "$work/answer.json" |
 printf '%s\n' "$signed" >"$work/key-cert.pub"
 
 ssh-keygen -Lf "$work/key-cert.pub" | sed -n '1,12p'
-echo "smoke: the bench is up"
+echo "smoke: the stack is up"

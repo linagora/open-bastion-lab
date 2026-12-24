@@ -2,9 +2,9 @@
 
 `lab-ca.crt` and `lab-ca.key` are a throwaway certificate authority, committed
 on purpose. **The private key is public: it authenticates nothing, it vouches
-for no real name, and it must never be trusted outside a bench.** Its only job
+for no real name, and it must never be trusted outside a lab.** Its only job
 is to let one trust-store installation per machine survive every run of the
-bench, instead of a fresh self-signed certificate at each `up` that every
+lab, instead of a fresh self-signed certificate at each `up` that every
 client would have to be taught again.
 
 What makes publishing it acceptable is the `nameConstraints` extension, marked
@@ -19,19 +19,19 @@ script does when it finds the files missing.
 
 ## Trusting it
 
-Install it once per machine that has to verify the bench:
+Install it once per machine that has to verify the lab:
 
 ```bash
 sudo install -m 0644 lab-ca.crt /usr/local/share/ca-certificates/open-bastion-lab.crt
 sudo update-ca-certificates
 ```
 
-The guests of the fleet and the LLNG container are handled by the bench: the
+The guests of the fleet and the LLNG container are handled by the lab: the
 `openbao_signing` feature installs the same file on every guest before it
 deploys, and the portal container mounts it for the SSH CA plugin
 (`sshCaOpenBaoCaFile`). Remove it with
 `sudo rm /usr/local/share/ca-certificates/open-bastion-lab.crt &&
-sudo update-ca-certificates --fresh` when the bench is gone.
+sudo update-ca-certificates --fresh` when the lab is gone.
 
 ## Leaves
 
@@ -40,7 +40,7 @@ days and are never committed, because the CA is the stable anchor and the
 leaves are runtime artefacts:
 
 ```bash
-./issue.sh                      # the bench's set: portal, openbao-lb, openbao-1..3
+./issue.sh                      # the lab's set: portal, openbao-lb, openbao-1..3
 ./issue.sh --dir /tmp/leaves portal
 ```
 

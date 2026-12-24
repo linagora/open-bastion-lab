@@ -27,7 +27,7 @@ APP_AUTHOR = "open-bastion-lab"
 CONFIG_FILENAME = "config.toml"
 
 # The OpenBao node counts a lab may declare, and the facet each one names: no
-# OpenBao at all, the portal's own dev server, the three-node bench.
+# OpenBao at all, the portal's own dev server, the three-node cluster.
 OPENBAO_NODES = {0: "none", 1: "dev", 3: "ha"}
 
 # The roles a `[hosts]` table may name.
@@ -81,7 +81,7 @@ class Services:
 
     @property
     def bench(self) -> bool:
-        """True when the lab runs the bench, whose HAProxy is what serves TLS."""
+        """True when the lab serves TLS through the proxy of `examples/openbao-ha`."""
         return self.tls or self.signing == "ha"
 
     def facets(self) -> dict[str, Any]:
