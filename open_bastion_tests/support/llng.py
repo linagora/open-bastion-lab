@@ -273,8 +273,8 @@ class Llng:
         self.restore(self.config_file)
 
     def running(self) -> list[str]:
-        """Identifiers of the containers of the compose project."""
-        result = self._compose("ps", "-q")
+        """The services of the compose project a run would collide with."""
+        result = self._compose("ps", "--format", "{{.Service}}")
         return [line for line in result.stdout.split() if line]
 
     def up(self) -> None:
