@@ -3,7 +3,7 @@
 `[services]` in the lab's config.toml says what runs on the hypervisor: the
 portal, the OpenBao the portal signs through, the repository the hosts install
 from. This module turns that declaration into `docker compose` invocations, so
-a human's `ob-lab up` and the suite's session bring up the same lab.
+a human's `ob-lab start` and the suite's session bring up the same lab.
 
 Nothing here is privileged: the lab CA must be trusted in the host's store and
 the libvirt `default` pool defined, both once, by the operator.
@@ -101,12 +101,6 @@ class Services:
         argv = ["docker", "compose", *files]
         argv += ["--profile", DEV_PROFILE, "down", "-v"]
         return subprocess.call(argv, cwd=self.examples)
-
-    def start(self, override: Path | None = None) -> int:
-        """Start the containers again, as `down` left them on disk."""
-        if not self.config.services.portal:
-            return 0
-        return self.compose("start", override=override)
 
     def stop(self, override: Path | None = None) -> int:
         """Stop the containers, keeping them: `start` brings them back."""

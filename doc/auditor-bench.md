@@ -110,7 +110,7 @@ Start the bench and smoke-test it:
 
 `up.sh` names both files — the portal's first, the bench's second — because
 compose resolves the bench's host paths against the first file's directory.
-`ob-lab -l two-backends-llng-openbao-ha up` runs the same entry point for the
+`ob-lab -l two-backends-llng-openbao-ha start` runs the same entry point for the
 labs that declare the bench.
 
 `smoke.sh` asserts the three nodes are unsealed, the load balancer answers over

@@ -35,7 +35,7 @@ from open_bastion_lab.machine import Machine
 from open_bastion_lab.model import Role
 
 from open_bastion_tests.support import guest_agent
-from open_bastion_tests.support.fleet import Fleet
+from open_bastion_tests.support.lab import Lab
 from open_bastion_tests.support.llng import Llng, Session
 from open_bastion_tests.support.deployment import Administrator, apt_repository_line
 
@@ -113,7 +113,7 @@ class InstallerBasedDeployment:
         return self._build(administrator, Role.BASTION)
 
     def build_backend_installer(
-        self, administrator: Administrator, fleet: Fleet, bastion: str
+        self, administrator: Administrator, lab: Lab, bastion: str
     ) -> Path:
         """The backends' artefact, allowing the id the bastion printed.
 
@@ -121,7 +121,7 @@ class InstallerBasedDeployment:
         backends are built after the bastion has run.
 
         """
-        machine = fleet.machine(bastion)
+        machine = lab.machine(bastion)
         if machine.type is not Role.BASTION:
             raise InstallerError(f"{bastion} is no bastion of the fleet")
         self.bastion = bastion
@@ -150,7 +150,7 @@ class InstallerBasedDeployment:
             self.artefacts[role] = installer
         return installer
 
-    def start(self, fleet: Fleet, host: str) -> None:
+    def start(self, lab: Lab, host: str) -> None:
         """Copy the installer of the host's role there and start it, as root.
 
         It is started rather than waited on: it enrols the host and stops
@@ -159,7 +159,7 @@ class InstallerBasedDeployment:
         """
         if host in self.installations or host in self.running:
             return
-        machine = fleet.machine(host)
+        machine = lab.machine(host)
         installer = self.artefacts.get(machine.type)
         if installer is None:
             raise InstallerError(
@@ -207,7 +207,7 @@ class InstallerBasedDeployment:
             f"see {INSTALLER_LOG} on the machine"
         )
 
-    def finish(self, fleet: Fleet, host: str) -> Installation:
+    def finish(self, lab: Lab, host: str) -> Installation:
         """Wait for the installer of a host, and keep what it did."""
         installation = self.installations.get(host)
         if installation is not None:
@@ -215,7 +215,7 @@ class InstallerBasedDeployment:
         pid = self.running.get(host)
         if pid is None:
             raise InstallerError(f"The installer of {host} was never started")
-        machine = fleet.machine(host)
+        machine = lab.machine(host)
         guest_agent.wait(
             machine.name, pid, self._argv(machine), timeout=INSTALL_TIMEOUT
         )

@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 
 from open_bastion_tests.support import command
-from open_bastion_tests.support.fleet import Fleet, Labs, data
+from open_bastion_tests.support.lab import Lab, Labs, data
 from open_bastion_tests.support.infrastructure import (
     describe,
     facets,
@@ -260,11 +260,11 @@ def labs(
     """
     labs = Labs(maintainer_key)
     yield labs
-    for name, fleet in labs.fleets.items():
+    for name, lab in labs.labs.items():
         if request.session.testsfailed:
             _keep_lab(request, f"ob-lab -l {name} delete")
         else:
-            fleet.delete()
+            lab.delete()
 
 
 def plugin_override(work_dir: Path) -> Path | None:
@@ -506,7 +506,7 @@ def recorded_configurations() -> dict[str, dict[str, str | None]]:
 @pytest.fixture(scope="module")
 def copied_public_keys(
     local_user_home: Path,
-) -> Callable[[str, str, Fleet], User]:
+) -> Callable[[str, str, Lab], User]:
     """Copy the key of a local account to a machine, once per feature.
 
     The copy happens while the machines still accept the password of their
@@ -516,12 +516,12 @@ def copied_public_keys(
     """
     copied: dict[tuple[str, str], User] = {}
 
-    def copy(account: str, host: str, fleet: Fleet) -> User:
+    def copy(account: str, host: str, lab: Lab) -> User:
         key = (account, host)
         if key not in copied:
             user = User(name=account, home=local_user_home)
             user.ensure_key()
-            fleet.copy_public_key(fleet.machine(host), account, user.key)
+            lab.copy_public_key(lab.machine(host), account, user.key)
             copied[key] = user
         return copied[key]
 

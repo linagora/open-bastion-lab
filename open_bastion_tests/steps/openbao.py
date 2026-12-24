@@ -18,7 +18,7 @@ import pytest
 from pytest_bdd import given, parsers, then, when
 
 from open_bastion_tests.support import command
-from open_bastion_tests.support.fleet import Fleet, data
+from open_bastion_tests.support.lab import Lab, data
 from open_bastion_tests.support.llng import Llng
 from open_bastion_tests.support.openbao import (
     HA_CA_FILE,
@@ -136,7 +136,7 @@ def openbao_is_unavailable(openbao_paused: None) -> None:
 
 
 @given("the fleet resolves the portal by its bench name")
-def fleet_resolves_the_portal(fleet: Fleet) -> None:
+def fleet_resolves_the_portal(lab: Lab) -> None:
     """Give every guest the bench's portal name, at the host's bridge address.
 
     The dev portal answers a name the lab's network already resolves; the
@@ -147,8 +147,8 @@ def fleet_resolves_the_portal(fleet: Fleet) -> None:
     if signing() != "ha":
         LOGGER.info("The dev portal answers a name the guests already resolve")
         return
-    for machine in fleet.machines():
-        result = fleet.run_as_root(
+    for machine in lab.machines():
+        result = lab.run_as_root(
             machine,
             f"grep -q '^{LAB_BRIDGE} portal.ob.home.arpa$' /etc/hosts || "
             f"echo '{LAB_BRIDGE} portal.ob.home.arpa' >> /etc/hosts",
@@ -161,7 +161,7 @@ def fleet_resolves_the_portal(fleet: Fleet) -> None:
 
 
 @given("the fleet trusts the bench's CA")
-def fleet_trusts_the_bench_ca(fleet: Fleet) -> None:
+def fleet_trusts_the_bench_ca(lab: Lab) -> None:
     """Install the lab CA on every guest, as the bench's one trust anchor.
 
     `ob-enroll` and `ob-krl-refresh` verify the portal's certificate, and the
@@ -180,8 +180,8 @@ def fleet_trusts_the_bench_ca(fleet: Fleet) -> None:
         "EOF\n"
         "update-ca-certificates >/dev/null 2>&1\n"
     )
-    for machine in fleet.machines():
-        result = fleet.run_as_root(machine, script)
+    for machine in lab.machines():
+        result = lab.run_as_root(machine, script)
         if not result.succeeded:
             pytest.fail(
                 f"cannot install the lab CA on {machine.name}: {result.stderr}",

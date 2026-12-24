@@ -13,7 +13,7 @@ import subprocess
 
 import pytest
 
-from open_bastion_tests.support.fleet import data
+from open_bastion_tests.support.lab import data
 
 PKI = data("openbao-ha/pki")
 CA_CRT = PKI / "lab-ca.crt"

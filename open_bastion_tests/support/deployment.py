@@ -25,7 +25,7 @@ import warnings
 from open_bastion_lab.model import Role
 
 from open_bastion_tests.support import command, public_key
-from open_bastion_tests.support.fleet import Fleet, data
+from open_bastion_tests.support.lab import Lab, data
 from open_bastion_tests.support.llng import PORTAL_URL, Session
 from open_bastion_tests.support.ssh import User
 
@@ -76,9 +76,9 @@ PACKAGES_COMPONENT = "main"
 PACKAGES_ARCH = "amd64"
 
 
-def inventory_for(fleet: Fleet) -> Path:
+def inventory_for(lab: Lab) -> Path:
     """The inventory the tests own for a fleet, named after it."""
-    return data(f"inventory-for-{fleet.name}.yml")
+    return data(f"inventory-for-{lab.name}.yml")
 
 
 def llng_configuration(name: str) -> Path:
@@ -350,19 +350,19 @@ class Administrator:
         return installer
 
     def play_once(
-        self, fleet: Fleet, session: Session, inventory: Path, *, limit: str | None
+        self, lab: Lab, session: Session, inventory: Path, *, limit: str | None
     ) -> Play:
         """Play the tree once for a fleet and a limit, then answer what it did."""
-        key = (fleet.name, limit or "")
+        key = (lab.name, limit or "")
         play = self.plays.get(key)
         if play is None:
-            play = self.play_playbook(fleet, session, inventory, limit=limit)
+            play = self.play_playbook(lab, session, inventory, limit=limit)
             self.plays[key] = play
         return play
 
     def play_playbook(
         self,
-        fleet: Fleet,
+        lab: Lab,
         session: Session,
         inventory: Path,
         *,

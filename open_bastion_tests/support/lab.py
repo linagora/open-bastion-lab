@@ -92,10 +92,10 @@ def authorization_entry(machine: Machine, user: str) -> Path:
     return Path(AUTHORIZATION_CACHE) / f"{digest}.authcache"
 
 
-class Fleet:
-    """The machines a scenario runs against.
+class Lab:
+    """The lab a scenario runs against: its declaration and its fleet.
 
-    The machines are created once, snapshotted, and every feature gets that
+    The fleet is created once, snapshotted, and every feature gets that
     snapshot back, so what a feature does to the guests never leaks into the
     next one.
 
@@ -140,7 +140,14 @@ class Fleet:
             return await hypervisor.check()
 
     def start(self) -> None:
-        self._run("start")
+        """Bring the machines up, leaving the containers to the session.
+
+        The lab the tests name is a base one, which declares no services: the
+        session owns its portal, and brings it up with the plugin mounts only
+        it knows about.
+
+        """
+        self._run("start", machines_only=True)
 
     def wait_for_cloud_init(self) -> None:
         """Wait for the guests to be done with their first boot.
@@ -278,14 +285,21 @@ class Fleet:
     def restore(self, name: str = DEFAULT_SNAPSHOT) -> None:
         self._run("restore", name)
 
-    def _run(self, command: str, snapshot: str = DEFAULT_SNAPSHOT) -> None:
-        status = asyncio.run(run(command, self.config, snapshot))
+    def _run(
+        self,
+        command: str,
+        snapshot: str = DEFAULT_SNAPSHOT,
+        machines_only: bool = False,
+    ) -> None:
+        status = asyncio.run(
+            run(command, self.config, snapshot, machines_only=machines_only)
+        )
         if status != 0:
-            raise RuntimeError(f"ob-lab {command} failed on fleet {self.name}")
+            raise RuntimeError(f"ob-lab {command} failed on lab {self.name}")
 
 
 class Labs:
-    """The fleets the features name, created once and given back pristine.
+    """The labs the features run on, created once and given back pristine.
 
     A feature names its fleet in its Background: the machines are created the
     first time a feature asks for that fleet, snapshotted once cloud-init has
@@ -296,11 +310,11 @@ class Labs:
 
     def __init__(self, key: Path):
         self.key = key
-        self.fleets: dict[str, Fleet] = {}
+        self.labs: dict[str, Lab] = {}
         self.restored: set[tuple[str, str]] = set()
 
-    def ready(self, name: str, *, feature: str) -> Fleet:
-        """The fleet a feature names, restored for it the first time it asks.
+    def ready(self, name: str, *, feature: str) -> Lab:
+        """The lab of the fleet a feature names, restored for it the first ask.
 
         The lab holds one fleet at a time: the machines of another fleet are
         freed first. The fleets of the suite share names — `bastion-1` is the
@@ -311,22 +325,22 @@ class Labs:
         features that follow.
 
         """
-        for other in [other for other in self.fleets if other != name]:
-            self.fleets.pop(other).delete()
-        fleet = self.fleets.get(name)
-        if fleet is None:
-            fleet = Fleet(name, self.key)
-            existing = sorted(machine.name for machine in fleet.existing())
+        for other in [other for other in self.labs if other != name]:
+            self.labs.pop(other).delete()
+        lab = self.labs.get(name)
+        if lab is None:
+            lab = Lab(name, self.key)
+            existing = sorted(machine.name for machine in lab.existing())
             if existing:
                 raise RuntimeError(
                     f"Machines {', '.join(existing)} already exist: free the lab "
                     f"with `ob-lab -l {name} delete` before running the tests"
                 )
-            fleet.start()
-            fleet.wait_for_cloud_init()
-            fleet.snapshot()
-            self.fleets[name] = fleet
+            lab.start()
+            lab.wait_for_cloud_init()
+            lab.snapshot()
+            self.labs[name] = lab
         if (name, feature) not in self.restored:
-            fleet.restore()
+            lab.restore()
             self.restored.add((name, feature))
-        return fleet
+        return lab

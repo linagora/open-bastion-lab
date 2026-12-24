@@ -11,13 +11,13 @@ from pytest_bdd import given, parsers, then, when
 
 from open_bastion_lab.model import Role
 
-from open_bastion_tests.support.fleet import (
+from open_bastion_tests.support.lab import (
     AUTHORIZATION_CACHE,
-    Fleet,
+    Lab,
     Labs,
     authorization_entry,
 )
-from open_bastion_tests.support.infrastructure import config, lab
+from open_bastion_tests.support.infrastructure import config, lab as selected_lab
 from open_bastion_tests.support.llng import Llng, Session
 from open_bastion_tests.support.deployment import (
     Administrator,
@@ -67,9 +67,9 @@ RULE_LINE = re.compile(r"^(?P<group>[\w.-]+)\s*:\s*(?P<rule>.+)$")
 PASSWORD_REQUIRED = "a password is required"
 
 
-@given(parsers.re(r'the fleet "(?P<name>[^"]+)" is ready'), target_fixture="fleet")
-def fleet_is_ready(name: str, labs: Labs, request: pytest.FixtureRequest) -> Fleet:
-    """The machines the feature names, restored for it.
+@given(parsers.re(r'the fleet "(?P<name>[^"]+)" is ready'), target_fixture="lab")
+def fleet_is_ready(name: str, labs: Labs, request: pytest.FixtureRequest) -> Lab:
+    """The lab of the fleet the feature names, restored for it.
 
     The fleet a feature runs against is the one its Background names: it is
     created the first time a feature asks for it, and every feature starts
@@ -83,13 +83,15 @@ def fleet_is_ready(name: str, labs: Labs, request: pytest.FixtureRequest) -> Fle
     """
     declared = config().hosts_fleet
     if name != declared:
-        pytest.skip(f"OBLAB={lab()} declares the fleet {declared!r}, not {name!r}")
+        pytest.skip(
+            f"OBLAB={selected_lab()} declares the fleet {declared!r}, not {name!r}"
+        )
     try:
-        fleet = labs.ready(name, feature=request.module.__name__)
+        lab = labs.ready(name, feature=request.module.__name__)
     except RuntimeError as error:
         pytest.fail(str(error), pytrace=False)
-    fleet.forget_authorizations()
-    return fleet
+    lab.forget_authorizations()
+    return lab
 
 
 @given(parsers.re(r'the LLNG configuration is "(?P<name>[^"]+)"'))
@@ -133,7 +135,7 @@ def administrator_generates_playbook(name: str, administrator: Administrator) ->
     )
 )
 def administrator_plays_playbook(
-    fleet: Fleet,
+    lab: Lab,
     playbook: Path,
     administrator: Administrator,
     portal_session: Session,
@@ -145,9 +147,9 @@ def administrator_plays_playbook(
     unconfigured; a host it keeps is deployed and enrolled.
 
     """
-    hosts = [machine.name for machine in fleet.machines() if machine.name != excluded]
+    hosts = [machine.name for machine in lab.machines() if machine.name != excluded]
     play = administrator.play_once(
-        fleet, portal_session, inventory_for(fleet), limit=",".join(hosts)
+        lab, portal_session, inventory_for(lab), limit=",".join(hosts)
     )
     if not play.succeeded:
         raise RuntimeError(play.describe())
@@ -164,7 +166,7 @@ def administrator_plays_again(
     name: str,
     host: str,
     administrator: Administrator,
-    fleet: Fleet,
+    lab: Lab,
     user_factory: Callable[[str], User],
     portal_sessions: Callable[[str], Session | None],
 ) -> Play:
@@ -173,9 +175,9 @@ def administrator_plays_again(
     if session is None:
         pytest.fail(f"{name} has no session on the portal, there is no token to mint")
     return administrator.play_playbook(
-        fleet,
+        lab,
         session,
-        inventory_for(fleet),
+        inventory_for(lab),
         as_user=user_factory(name),
         limit=host,
     )
@@ -191,12 +193,12 @@ def administrator_plays_again(
 def administrator_plays_as_service_account(
     host: str,
     administrator: Administrator,
-    fleet: Fleet,
+    lab: Lab,
     portal_session: Session,
 ) -> Play:
     """Play the tree again as the account the inventory names."""
     return administrator.play_playbook(
-        fleet, portal_session, inventory_for(fleet), limit=host
+        lab, portal_session, inventory_for(lab), limit=host
     )
 
 
@@ -274,8 +276,8 @@ def user_signs_its_public_key(
 def user_copies_its_public_key(
     name: str,
     host: str,
-    fleet: Fleet,
-    copied_public_keys: Callable[[str, str, Fleet], User],
+    lab: Lab,
+    copied_public_keys: Callable[[str, str, Lab], User],
 ) -> User:
     """Leave the key of a local account on a machine, as its owner would.
 
@@ -284,7 +286,7 @@ def user_copies_its_public_key(
     that key once configured is what the scenarios ask.
 
     """
-    return copied_public_keys(name, host, fleet)
+    return copied_public_keys(name, host, lab)
 
 
 @given("the administrator set pam-access SSH rule to:")
@@ -379,7 +381,7 @@ def portal_workers_reload_configuration(llng: Llng) -> None:
 
 
 @given("the administrator drops the authorization cache of the fleet")
-def administrator_drops_authorization_cache(fleet: Fleet) -> None:
+def administrator_drops_authorization_cache(lab: Lab) -> None:
     """Make the machines ask the portal again.
 
     They cache the authorization answers for a minute, so without this the
@@ -388,7 +390,7 @@ def administrator_drops_authorization_cache(fleet: Fleet) -> None:
     and when they learn it is part of what the scenarios are about.
 
     """
-    fleet.forget_authorizations()
+    lab.forget_authorizations()
 
 
 @when("the portal is down")
@@ -406,7 +408,7 @@ def portal_is_down(portal_down: None) -> None:
         r'the authorization of "(?P<name>[^"]+)" is cached on "(?P<host>[\w.-]+)"'
     )
 )
-def authorization_is_cached(name: str, host: str, fleet: Fleet) -> None:
+def authorization_is_cached(name: str, host: str, lab: Lab) -> None:
     """The machine kept the answer the portal gave for the user.
 
     What is cached is the authorization, not the key: the entry holds the
@@ -414,9 +416,9 @@ def authorization_is_cached(name: str, host: str, fleet: Fleet) -> None:
     certificate on its own before PAM is asked.
 
     """
-    machine = fleet.machine(host)
-    if not fleet.cached_authorization(machine, name):
-        listing = fleet.run_as_root(machine, f"ls -l {AUTHORIZATION_CACHE}").stdout
+    machine = lab.machine(host)
+    if not lab.cached_authorization(machine, name):
+        listing = lab.run_as_root(machine, f"ls -l {AUTHORIZATION_CACHE}").stdout
         pytest.fail(
             f"{host} holds no authorization for {name}: expected "
             f"{authorization_entry(machine, name)}.\n{listing}",
@@ -429,9 +431,9 @@ def authorization_is_cached(name: str, host: str, fleet: Fleet) -> None:
         r'the authorization of "(?P<name>[^"]+)" is removed from "(?P<host>[\w.-]+)"'
     )
 )
-def authorization_is_removed(name: str, host: str, fleet: Fleet) -> None:
+def authorization_is_removed(name: str, host: str, lab: Lab) -> None:
     """Drop the entry, as the time to live of the cache would."""
-    fleet.forget_authorization(fleet.machine(host), name)
+    lab.forget_authorization(lab.machine(host), name)
 
 
 @then("the hop cannot be made")
@@ -457,7 +459,7 @@ def hop_cannot_be_made(connection: HopResult) -> None:
 def service_account_connects(
     name: str,
     host: str,
-    fleet: Fleet,
+    lab: Lab,
     service_account: Callable[[str], ServiceAccount],
 ) -> SshResult:
     """Try the key the deployment serves for the account.
@@ -467,7 +469,7 @@ def service_account_connects(
     no portal are involved.
 
     """
-    return service_account(name).connect(fleet.machine(host))
+    return service_account(name).connect(lab.machine(host))
 
 
 @given(
@@ -476,9 +478,7 @@ def service_account_connects(
         r'of "(?P<host>[\w.-]+)"'
     )
 )
-def administrator_adds_to_the_group(
-    name: str, group: str, host: str, fleet: Fleet
-) -> None:
+def administrator_adds_to_the_group(name: str, group: str, host: str, lab: Lab) -> None:
     """Add a local account to a group of a machine, as an administrator would.
 
     A configured fleet has no sudo left for a local account, so the guest
@@ -486,14 +486,14 @@ def administrator_adds_to_the_group(
     because it is the grant the scenario talks about.
 
     """
-    machine = fleet.machine(host)
-    added = fleet.run_as_root(machine, f"usermod -aG {group} {name}")
+    machine = lab.machine(host)
+    added = lab.run_as_root(machine, f"usermod -aG {group} {name}")
     if not added.succeeded:
         pytest.fail(
             f"Could not add {name} to {group} on {host}: {added.describe()}",
             pytrace=False,
         )
-    listing = fleet.run_as_root(machine, f"getent group {group}").stdout.strip()
+    listing = lab.run_as_root(machine, f"getent group {group}").stdout.strip()
     members = [member.strip() for member in listing.rsplit(":", 1)[-1].split(",")]
     if name not in members:
         pytest.fail(
@@ -511,7 +511,7 @@ def administrator_adds_to_the_group(
 def service_account_runs_sudo(
     name: str,
     host: str,
-    fleet: Fleet,
+    lab: Lab,
     service_account: Callable[[str], ServiceAccount],
 ) -> SudoResult:
     """Try to elevate as the account, with nothing to give sudo.
@@ -520,7 +520,7 @@ def service_account_runs_sudo(
     configured machine has nothing to check the elevation against.
 
     """
-    return service_account(name).sudo(fleet.machine(host))
+    return service_account(name).sudo(lab.machine(host))
 
 
 @when(
@@ -637,11 +637,11 @@ def recording_holds(
     name: str,
     bastion: str,
     datatable: list[list[str]],
-    fleet: Fleet,
+    lab: Lab,
 ) -> None:
     """What the session printed is in the recordings of the bastion."""
-    machine = fleet.machine(bastion)
-    recordings = fleet.run_as_root(machine, f"cat {SESSIONS}/{name}/*.typescript")
+    machine = lab.machine(bastion)
+    recordings = lab.run_as_root(machine, f"cat {SESSIONS}/{name}/*.typescript")
     if not recordings.succeeded:
         pytest.fail(
             f"{bastion} recorded no session of {name}: {recordings.describe()}",
@@ -717,16 +717,16 @@ def user_runs_sudo_command(
 def administrator_revokes_certificate(
     name: str,
     user_factory: Callable[[str], User],
-    fleet: Fleet,
+    lab: Lab,
     llng: Llng,
     scenario_dir: Path,
 ) -> None:
     """Publish on the portal a list that revokes the certificate of the user."""
     bastion = next(
-        machine for machine in fleet.machines() if machine.type is Role.BASTION
+        machine for machine in lab.machines() if machine.type is Role.BASTION
     )
     ca_key = scenario_dir / "open-bastion_ca.pub"
-    ca_key.write_text(fleet.read_as_root(bastion, CA_KEY))
+    ca_key.write_text(lab.read_as_root(bastion, CA_KEY))
     krl = revocation_list(
         user_factory(name).certificate, ca_key, scenario_dir / "revoked_keys"
     )
@@ -914,7 +914,7 @@ def refusal_comes_from_the_password_stage(connection: SudoResult) -> None:
         r'of "(?P<host>[\w.-]+)"'
     )
 )
-def administrator_serves(answer: str, port: str, host: str, fleet: Fleet) -> None:
+def administrator_serves(answer: str, port: str, host: str, lab: Lab) -> None:
     """A page answers on a port of a machine, for the channels to reach.
 
     It stands for the service a user reaches behind the bastion: the
@@ -923,7 +923,7 @@ def administrator_serves(answer: str, port: str, host: str, fleet: Fleet) -> Non
     channel to it share it rather than starting a second one.
 
     """
-    machine = fleet.machine(host)
+    machine = lab.machine(host)
     unit = f"ob-lab-forwarding-{port}"
     # The address the bastion will dial, so that a service bound to the
     # loopback alone does not pass for one the channel can reach.
@@ -943,7 +943,7 @@ def administrator_serves(answer: str, port: str, host: str, fleet: Fleet) -> Non
             f"echo 'nothing answers on port {port} of {host}'; exit 1",
         ]
     )
-    result = fleet.run_as_root(machine, script)
+    result = lab.run_as_root(machine, script)
     if not result.succeeded:
         pytest.fail(
             f"Could not serve {answer!r} on port {port} of {host}: "
@@ -964,7 +964,7 @@ def user_forwards(
     port: str,
     target: str,
     bastion: str,
-    fleet: Fleet,
+    lab: Lab,
     user_factory: Callable[[str], User],
     user_ssh_config: Path,
 ) -> ChannelResult:
@@ -981,7 +981,7 @@ def user_forwards(
     of the fleet answer for each other is not what the scenario is about.
 
     """
-    address = fleet.machine(target).ip
+    address = lab.machine(target).ip
     return user_factory(name).forward(
         bastion, address, int(port), user_ssh_config, "GET / HTTP/1.0\r\n\r\n"
     )
@@ -998,7 +998,7 @@ def forwarded_port_answers(answer: str, connection: ChannelResult) -> None:
 
 
 @then(parsers.re(r'"(?P<bastion>[\w.-]+)" holds no recording of "(?P<name>[^"]+)"'))
-def bastion_holds_no_recording(bastion: str, name: str, fleet: Fleet) -> None:
+def bastion_holds_no_recording(bastion: str, name: str, lab: Lab) -> None:
     """The bastion kept nothing of what the channel carried.
 
     Recording is what the bastion does with a session, and a forwarded
@@ -1006,10 +1006,8 @@ def bastion_holds_no_recording(bastion: str, name: str, fleet: Fleet) -> None:
     the user is authenticated to.
 
     """
-    machine = fleet.machine(bastion)
-    result = fleet.run_as_root(
-        machine, f"ls -A {SESSIONS}/{name} 2>/dev/null; echo END"
-    )
+    machine = lab.machine(bastion)
+    result = lab.run_as_root(machine, f"ls -A {SESSIONS}/{name} 2>/dev/null; echo END")
     kept = [
         line for line in result.stdout.splitlines() if line.strip() and line != "END"
     ]
@@ -1048,7 +1046,7 @@ def user_connects_with_proxy_jump(
     parsers.re(r'"(?P<backend>[\w.-]+)" refused the certificate of "(?P<name>[^"]+)"')
 )
 def backend_refused_the_certificate(
-    backend: str, name: str, connection: SshResult, fleet: Fleet
+    backend: str, name: str, connection: SshResult, lab: Lab
 ) -> None:
     """The backend turned the certificate down, the bastion having accepted it.
 
@@ -1065,7 +1063,7 @@ def backend_refused_the_certificate(
     """
     refused = [
         f"{name}@{host}: Permission denied"
-        for host in (backend, fleet.machine(backend).ip)
+        for host in (backend, lab.machine(backend).ip)
     ]
     if not any(marker in connection.output for marker in refused):
         pytest.fail(
@@ -1076,7 +1074,7 @@ def backend_refused_the_certificate(
 
 
 @given(parsers.re(r'the administrator closes TCP forwarding on "(?P<host>[\w.-]+)"'))
-def administrator_closes_tcp_forwarding(host: str, fleet: Fleet) -> None:
+def administrator_closes_tcp_forwarding(host: str, lab: Lab) -> None:
     """Stop a machine from opening forwarded channels.
 
     sshd permits TCP forwarding by default and the deployment leaves it
@@ -1085,9 +1083,9 @@ def administrator_closes_tcp_forwarding(host: str, fleet: Fleet) -> None:
     its feature, and the machines are restored before the next one.
 
     """
-    machine = fleet.machine(host)
+    machine = lab.machine(host)
     drop_in = "/etc/ssh/sshd_config.d/99-ob-lab-no-forwarding.conf"
-    result = fleet.run_as_root(
+    result = lab.run_as_root(
         machine,
         f"printf '%s\\n' 'AllowTcpForwarding no' > {drop_in}\nsystemctl restart sshd",
     )
@@ -1290,7 +1288,7 @@ class HeartbeatInterval:
     target_fixture="nss_cache_lifetime",
 )
 def administrator_sets_the_nss_cache_lifetime(
-    host: str, seconds: str, fleet: Fleet
+    host: str, seconds: str, lab: Lab
 ) -> NssCacheLifetime:
     """Shorten how long the module keeps an answer before asking again.
 
@@ -1299,15 +1297,15 @@ def administrator_sets_the_nss_cache_lifetime(
     is returned so the scenario restores it.
 
     """
-    machine = fleet.machine(host)
-    configured = fleet.read_as_root(machine, NSS_CONFIG)
+    machine = lab.machine(host)
+    configured = lab.read_as_root(machine, NSS_CONFIG)
     shipped = re.search(r"^cache_ttl\s*=\s*(\d+)", configured, re.MULTILINE)
     if not shipped:
         pytest.fail(
             f"{host} declares no cache_ttl in {NSS_CONFIG}:\n{configured}",
             pytrace=False,
         )
-    changed = fleet.run_as_root(
+    changed = lab.run_as_root(
         machine,
         f"sed -i 's/^cache_ttl *=.*/cache_ttl = {seconds}/' {NSS_CONFIG}",
     )
@@ -1316,10 +1314,10 @@ def administrator_sets_the_nss_cache_lifetime(
             f"Could not set the NSS cache lifetime on {host}: {changed.describe()}",
             pytrace=False,
         )
-    if f"cache_ttl = {seconds}" not in fleet.read_as_root(machine, NSS_CONFIG):
+    if f"cache_ttl = {seconds}" not in lab.read_as_root(machine, NSS_CONFIG):
         pytest.fail(
             f"{host} does not run a {seconds} s NSS cache lifetime:\n"
-            f"{fleet.read_as_root(machine, NSS_CONFIG)}",
+            f"{lab.read_as_root(machine, NSS_CONFIG)}",
             pytrace=False,
         )
     return NssCacheLifetime(host=host, shipped=shipped.group(1))
@@ -1331,11 +1329,11 @@ def administrator_sets_the_nss_cache_lifetime(
     )
 )
 def administrator_restores_the_nss_cache_lifetime(
-    host: str, fleet: Fleet, nss_cache_lifetime: NssCacheLifetime
+    host: str, lab: Lab, nss_cache_lifetime: NssCacheLifetime
 ) -> None:
     """Put back the cache lifetime the host ran before the scenario."""
-    machine = fleet.machine(host)
-    restored = fleet.run_as_root(
+    machine = lab.machine(host)
+    restored = lab.run_as_root(
         machine,
         f"sed -i 's/^cache_ttl *=.*/cache_ttl = {nss_cache_lifetime.shipped}/' "
         f"{NSS_CONFIG}",
@@ -1346,12 +1344,12 @@ def administrator_restores_the_nss_cache_lifetime(
             f"{restored.describe()}",
             pytrace=False,
         )
-    if f"cache_ttl = {nss_cache_lifetime.shipped}" not in fleet.read_as_root(
+    if f"cache_ttl = {nss_cache_lifetime.shipped}" not in lab.read_as_root(
         machine, NSS_CONFIG
     ):
         pytest.fail(
             f"{host} does not run its {nss_cache_lifetime.shipped} s NSS cache "
-            f"lifetime again:\n{fleet.read_as_root(machine, NSS_CONFIG)}",
+            f"lifetime again:\n{lab.read_as_root(machine, NSS_CONFIG)}",
             pytrace=False,
         )
 
@@ -1364,7 +1362,7 @@ def administrator_restores_the_nss_cache_lifetime(
     target_fixture="heartbeat_interval",
 )
 def administrator_sets_the_heartbeat_interval(
-    host: str, seconds: str, fleet: Fleet
+    host: str, seconds: str, lab: Lab
 ) -> HeartbeatInterval:
     """Make the heartbeat run more often than the deployment's five minutes.
 
@@ -1373,8 +1371,8 @@ def administrator_sets_the_heartbeat_interval(
     interval with it and keeps the ratio the deployment ships.
 
     """
-    machine = fleet.machine(host)
-    changed = fleet.run_as_root(
+    machine = lab.machine(host)
+    changed = lab.run_as_root(
         machine,
         f"mkdir -p {Path(HEARTBEAT_OVERRIDE).parent}\n"
         "printf '%s\\n' '[Timer]' "
@@ -1388,15 +1386,15 @@ def administrator_sets_the_heartbeat_interval(
             f"Could not retime the heartbeat on {host}: {changed.describe()}",
             pytrace=False,
         )
-    if f"OnUnitActiveSec={seconds}s" not in fleet.read_as_root(
+    if f"OnUnitActiveSec={seconds}s" not in lab.read_as_root(
         machine, HEARTBEAT_OVERRIDE
     ):
         pytest.fail(
             f"{host} does not run a {seconds} s heartbeat interval:\n"
-            f"{fleet.read_as_root(machine, HEARTBEAT_OVERRIDE)}",
+            f"{lab.read_as_root(machine, HEARTBEAT_OVERRIDE)}",
             pytrace=False,
         )
-    active = fleet.run_as_root(machine, f"systemctl is-active {HEARTBEAT_TIMER}")
+    active = lab.run_as_root(machine, f"systemctl is-active {HEARTBEAT_TIMER}")
     if not active.succeeded:
         pytest.fail(
             f"The heartbeat timer of {host} is not active: {active.describe()}",
@@ -1411,11 +1409,11 @@ def administrator_sets_the_heartbeat_interval(
     )
 )
 def administrator_restores_the_heartbeat_interval(
-    host: str, fleet: Fleet, heartbeat_interval: HeartbeatInterval
+    host: str, lab: Lab, heartbeat_interval: HeartbeatInterval
 ) -> None:
     """Put the heartbeat timer back on the deployment's own interval."""
-    machine = fleet.machine(host)
-    restored = fleet.run_as_root(
+    machine = lab.machine(host)
+    restored = lab.run_as_root(
         machine,
         f"rm -f {HEARTBEAT_OVERRIDE}\n"
         "systemctl daemon-reload\n"

@@ -39,6 +39,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="directory of the compose files a lab declares (default: examples)",
     )
     parser.add_argument(
+        "--machines-only",
+        action="store_true",
+        help="start and stop only: leave the lab's containers alone",
+    )
+    parser.add_argument(
         "command",
         choices=COMMANDS,
         help="command to run",
@@ -55,4 +60,4 @@ def main(argv: list[str] | None = None) -> int:
     if args.examples:
         config.examples = args.examples
 
-    return asyncio.run(run(args.command, config, args.snapshot))
+    return asyncio.run(run(args.command, config, args.snapshot, args.machines_only))

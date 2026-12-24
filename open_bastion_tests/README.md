@@ -159,7 +159,7 @@ the machine instead: the agent answers on its virtio channel, before PAM and
 sshd, and runs as root.
 
 `open_bastion_tests/support/guest_agent.py` wraps it (`run`, `shell`,
-`read_text`, `exists`), and `Fleet.run_as_root` / `Fleet.read_as_root` do the
+`read_text`, `exists`), and `Lab.run_as_root` / `Lab.read_as_root` do the
 same through a machine of the fleet. The scenarios using them are at the end
 of `features/ansible_playbook_maximum_security.feature`.
 

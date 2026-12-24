@@ -25,7 +25,7 @@ from open_bastion_lab.model import Role
 
 from open_bastion_tests.support import guest_agent
 from open_bastion_tests.support.deployment import Administrator
-from open_bastion_tests.support.fleet import Fleet
+from open_bastion_tests.support.lab import Lab
 from open_bastion_tests.support.installer import InstallerBasedDeployment
 from open_bastion_tests.support.llng import Llng, Session
 
@@ -107,7 +107,7 @@ def administrator_generates_the_bastion_installer(
 def administrator_generates_the_backend_installer(
     host: str,
     administrator: Administrator,
-    fleet: Fleet,
+    lab: Lab,
     deployment: InstallerBasedDeployment,
 ) -> None:
     """The backends allow the id the bastion printed, and only that id.
@@ -116,7 +116,7 @@ def administrator_generates_the_backend_installer(
     after the bastion is enrolled.
 
     """
-    installer = deployment.build_backend_installer(administrator, fleet, host)
+    installer = deployment.build_backend_installer(administrator, lab, host)
     allowed = deployment.allowed_bastions(Role.BACKEND)
     if allowed != deployment.identifier:
         pytest.fail(
@@ -129,7 +129,7 @@ def administrator_generates_the_backend_installer(
 
 @given(parsers.re(r'the administrator runs the installer on "(?P<host>[^"]+)"'))
 def administrator_runs_the_installer(
-    host: str, fleet: Fleet, deployment: InstallerBasedDeployment
+    host: str, lab: Lab, deployment: InstallerBasedDeployment
 ) -> None:
     """The installer is copied to the host and started, as root.
 
@@ -137,7 +137,7 @@ def administrator_runs_the_installer(
     it publishes is approved by the next step.
 
     """
-    deployment.start(fleet, host)
+    deployment.start(lab, host)
 
 
 @given(parsers.re(r'the administrator approves the enrolment of "(?P<host>[^"]+)"'))
@@ -154,10 +154,10 @@ def administrator_approves_the_enrolment(
 
 @given(parsers.re(r'the installer of "(?P<host>[^"]+)" succeeded'))
 def installer_succeeded(
-    host: str, fleet: Fleet, deployment: InstallerBasedDeployment
+    host: str, lab: Lab, deployment: InstallerBasedDeployment
 ) -> None:
     """The installer finished, and the host is configured."""
-    installation = deployment.finish(fleet, host)
+    installation = deployment.finish(lab, host)
     if not installation.succeeded:
         pytest.fail(installation.describe(), pytrace=False)
 
@@ -168,7 +168,7 @@ def installer_succeeded(
     ),
     target_fixture="stream",
 )
-def administrator_reads_file(path: str, host: str, fleet: Fleet) -> Stream:
+def administrator_reads_file(path: str, host: str, lab: Lab) -> Stream:
     """What a root-owned file of a machine holds, one line at a time.
 
     The lines are matched in the order the file has them, which is what an
@@ -177,7 +177,7 @@ def administrator_reads_file(path: str, host: str, fleet: Fleet) -> Stream:
     :mod:`open_bastion_tests.support.guest_agent`.
 
     """
-    content = fleet.read_as_root(fleet.machine(host), path)
+    content = lab.read_as_root(lab.machine(host), path)
     return Stream(path=path, lines=content.splitlines())
 
 
@@ -200,7 +200,7 @@ def a_line_matches_the_pattern(docstring: str, stream: Stream) -> None:
 
 
 @then(parsers.re(r'the backends accept only the bastion "(?P<bastion>[^"]+)"'))
-def backends_accept_only_the_bastion(bastion: str, fleet: Fleet) -> None:
+def backends_accept_only_the_bastion(bastion: str, lab: Lab) -> None:
     """Every configured backend lists the id of the bastion, and nothing else.
 
     The id is read on the bastion itself: it is the name the portal knows
@@ -208,8 +208,8 @@ def backends_accept_only_the_bastion(bastion: str, fleet: Fleet) -> None:
     deployment did not configure has no list to read, and is left alone.
 
     """
-    machine = fleet.machine(bastion)
-    result = fleet.run_as_root(machine, BASTION_ID)
+    machine = lab.machine(bastion)
+    result = lab.run_as_root(machine, BASTION_ID)
     if not result.succeeded or not result.stdout.strip():
         pytest.fail(
             f"{BASTION_ID} could not be read on {bastion}: {result.describe()}",
@@ -219,13 +219,13 @@ def backends_accept_only_the_bastion(bastion: str, fleet: Fleet) -> None:
     LOGGER.info("The id of %s is %s", bastion, identifier)
 
     checked = 0
-    for backend in fleet.machines():
+    for backend in lab.machines():
         if backend.type is not Role.BACKEND:
             continue
         if not guest_agent.exists(backend.name, ALLOWED_BASTIONS):
             continue
         checked += 1
-        content = fleet.read_as_root(backend, ALLOWED_BASTIONS)
+        content = lab.read_as_root(backend, ALLOWED_BASTIONS)
         accepted = [
             item.strip() for item in re.split(r"[,\s]+", content) if item.strip()
         ]
@@ -245,7 +245,7 @@ def backends_accept_only_the_bastion(bastion: str, fleet: Fleet) -> None:
 
 
 @then(parsers.re(r'the backend "(?P<name>[^"]+)" is enrolled'))
-def backend_is_enrolled(name: str, fleet: Fleet) -> None:
+def backend_is_enrolled(name: str, lab: Lab) -> None:
     """The host was set up, and knows the bastion of the fleet.
 
     The allowlist it writes comes from the bastion, read by the play: a
@@ -253,14 +253,14 @@ def backend_is_enrolled(name: str, fleet: Fleet) -> None:
     there.
 
     """
-    machine = fleet.machine(name)
+    machine = lab.machine(name)
     if not guest_agent.exists(machine.name, CONFIG):
         pytest.fail(f"{name} was not configured: it has no {CONFIG}", pytrace=False)
     bastion = next(
-        machine for machine in fleet.machines() if machine.type is Role.BASTION
+        machine for machine in lab.machines() if machine.type is Role.BASTION
     )
-    identifier = fleet.run_as_root(bastion, BASTION_ID).stdout.split()[-1]
-    accepted = fleet.read_as_root(machine, ALLOWED_BASTIONS).split()
+    identifier = lab.run_as_root(bastion, BASTION_ID).stdout.split()[-1]
+    accepted = lab.read_as_root(machine, ALLOWED_BASTIONS).split()
     if accepted != [identifier]:
         pytest.fail(
             f"{name} accepts {accepted}, not the id {identifier} of {bastion.name}",
@@ -269,15 +269,15 @@ def backend_is_enrolled(name: str, fleet: Fleet) -> None:
 
 
 @then(parsers.re(r'no process of "(?P<name>[^"]+)" is left on "(?P<host>[\w.-]+)"'))
-def no_process_is_left(name: str, host: str, fleet: Fleet) -> None:
+def no_process_is_left(name: str, host: str, lab: Lab) -> None:
     """The machine took down what the closed session left running.
 
     The hardening turns on logind's own cleanup of a session's processes, so
     a command started with nohup does not outlive the session.
 
     """
-    machine = fleet.machine(host)
-    result = fleet.run_as_root(
+    machine = lab.machine(host)
+    result = lab.run_as_root(
         machine,
         f"for i in $(seq 1 20); do pgrep -u {name} >/dev/null || exit 0; sleep 1; done;"
         f" pgrep -a -u {name}; exit 1",
@@ -291,11 +291,11 @@ def no_process_is_left(name: str, host: str, fleet: Fleet) -> None:
 @given(parsers.re(r'the administrator records the configuration of "(?P<host>[^"]+)"'))
 def administrator_records_the_configuration(
     host: str,
-    fleet: Fleet,
+    lab: Lab,
     recorded_configurations: dict[str, dict[str, str | None]],
 ) -> None:
     """Take the files the setup wrote, to compare them once the play ran again."""
-    machine = fleet.machine(host)
+    machine = lab.machine(host)
     recorded_configurations[host] = {
         path: _configuration_file(machine, path) for path in CONFIGURATION
     }
@@ -305,7 +305,7 @@ def administrator_records_the_configuration(
 @then(parsers.re(r'the configuration of "(?P<host>[^"]+)" is unchanged'))
 def configuration_is_unchanged(
     host: str,
-    fleet: Fleet,
+    lab: Lab,
     recorded_configurations: dict[str, dict[str, str | None]],
 ) -> None:
     """The play rewrote nothing that differs: a replay converges.
@@ -318,7 +318,7 @@ def configuration_is_unchanged(
     recorded = recorded_configurations.get(host)
     if recorded is None:
         pytest.fail(f"The configuration of {host} was never recorded", pytrace=False)
-    machine = fleet.machine(host)
+    machine = lab.machine(host)
 
     differences = []
     for path, before in recorded.items():
@@ -340,7 +340,7 @@ def configuration_is_unchanged(
     )
 )
 def revocation_list_holds_what_the_portal_revoked(
-    host: str, fleet: Fleet, llng: Llng
+    host: str, lab: Lab, llng: Llng
 ) -> None:
     """The host holds the list the portal serves, not the artefact's copy.
 
@@ -349,7 +349,7 @@ def revocation_list_holds_what_the_portal_revoked(
     the portal revoked since.
 
     """
-    machine = fleet.machine(host)
+    machine = lab.machine(host)
     served = llng.revocation_list()
     held = _binary_file(machine, REVOCATION_LIST)
     if held != served:

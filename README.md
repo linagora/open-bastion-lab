@@ -153,7 +153,7 @@ The main labs are:
 
 ### Labs management
 
-`ob-lab` creates, starts, stops and deletes a lab.
+`ob-lab` starts, stops and deletes a lab.
 
 ```bash
 uv sync
