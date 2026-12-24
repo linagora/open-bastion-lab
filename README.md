@@ -127,15 +127,29 @@ HTTP or HTTPS), where the SSH CA private key is kept, and which package
 repository the machines install open-bastion from. There is no default: a run
 without `OBLAB` stops and lists the names.
 
-| lab (`OBLAB`) | machines | portal | HTTPS | SSH CA key |
-|---|---|---|---|---|
-| `two-backends` | 2 | none | no | — |
-| `two-backends-llng-local-ca-no-tls` | 2 | on `:80`, `auth.example.com` | no | in the portal's configuration |
-| `two-backends-llng-local-ca` | 2 | behind the proxy | yes | in the portal's configuration |
-| `two-backends-llng-openbao` | 2 | behind the proxy | yes | in the portal's own OpenBao container |
-| `two-backends-llng-openbao-ha` | 2 | behind the proxy | yes | in the three nodes of the bench (see below) |
+A lab is a fleet of machines — one bastion and its backends — and, in all but
+the first, a portal in front of them. Two things vary besides the fleet: the
+proxy, because the labs served over HTTPS put the bench's HAProxy in front of
+the portal and that proxy is what terminates TLS; and where the SSH CA private
+key lives, because that key signs the users' certificates and is either in the
+portal's own configuration or in OpenBao — a secrets store the portal asks to
+sign with, so that the key itself never enters its configuration.
 
-`three-backends-…` are the same four labs on three backends.
+The labs, then:
+
+- `two-backends` — a bastion and two backends (three machines); no portal, so
+  no proxy and no key.
+- `two-backends-llng-local-ca-no-tls` — the same machines and a portal on
+  `http://auth.example.com`; no proxy; the key in the portal.
+- `two-backends-llng-local-ca` — the portal behind the proxy, over HTTPS; the
+  key in the portal.
+- `two-backends-llng-openbao` — the same; the key in OpenBao, in the portal's
+  own container.
+- `two-backends-llng-openbao-ha` — the same; the key in the bench's three
+  OpenBao nodes, behind the proxy (see below).
+
+`three-backends-…` are the same four labs with three backends instead of two,
+so four machines.
 
 ```bash
 uv sync
