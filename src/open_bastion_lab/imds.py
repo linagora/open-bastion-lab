@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 import logging
+from pathlib import Path
 
 from aiohttp import web
 import yaml
@@ -19,6 +20,13 @@ from open_bastion_lab.virt import ip_by_name, mac_by_name
 LOGGER = logging.getLogger(__name__)
 
 CLOUD_CONFIG_HEADER = "#cloud-config"
+
+# The lab CA, relative to the examples directory a lab names: the certificate
+# the host is told to trust once, and the one a guest must trust to reach the
+# bench that serves the portal over TLS.
+CA_CERTIFICATE = Path("openbao-ha", "pki", "lab-ca.crt")
+# Where Debian's update-ca-certificates reads a trust anchor from.
+CA_INSTALLED = "/usr/local/share/ca-certificates/open-bastion-lab.crt"
 
 
 def _is_cloud_config(content: str) -> bool:
@@ -63,6 +71,9 @@ class InstanceMetadataServer:
         # is what a variant lab borrows when it names a base.
         self.fleet = config.hosts_fleet
         self.authorized_keys = config.authorized_keys
+        # Where the compose files of the lab live, resolved the way `Services`
+        # resolves them: the CA a guest trusts is one of the files there.
+        self.examples = Path(config.examples).expanduser().resolve()
         self.host = "0.0.0.0"
         # listen on all interfaces, don't use config.imds_host
         self.port = config.imds_port
@@ -114,10 +125,9 @@ class InstanceMetadataServer:
 
         elif kind == "user-data":
             users = parsed.get("users", [])
-            if len(users) == 0:
-                return content
-
-            users[0]["ssh_authorized_keys"] = self.authorized_keys
+            if users:
+                users[0]["ssh_authorized_keys"] = self.authorized_keys
+            self.trust_ca_certificate(parsed)
 
         body = yaml.safe_dump(parsed, sort_keys=False, width=4096)
         if _is_cloud_config(content):
@@ -127,6 +137,25 @@ class InstanceMetadataServer:
             return f"{CLOUD_CONFIG_HEADER}\n{body}"
         else:
             return body
+
+    def trust_ca_certificate(self, user_data: dict[str, object]) -> None:
+        """Have the guest trust the lab CA, as the host already does.
+
+        User-data has no include, so the certificate is spliced in while the
+        seed is served rather than copied into every seed: a rotation then
+        edits one file, the one a human deploys with too. A checkout without
+        examples keeps the image's own trust store, and says so.
+
+        """
+        certificate = self.examples / CA_CERTIFICATE
+        if not certificate.is_file():
+            LOGGER.info(
+                "No lab CA at %s: the guests trust the image's own store", certificate
+            )
+            return
+        files = user_data.setdefault("write_files", [])
+        assert isinstance(files, list)
+        files.append({"path": CA_INSTALLED, "content": certificate.read_text()})
 
     async def start(self) -> None:
         if self._runner is None:

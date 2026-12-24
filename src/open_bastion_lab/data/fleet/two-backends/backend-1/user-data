@@ -23,6 +23,8 @@ packages:
 - openssh-server
 runcmd:
 - systemctl enable --now qemu-guest-agent
+- [sh, -c, "grep -q '^192.168.122.1 portal.ob.home.arpa$' /etc/hosts || echo '192.168.122.1 portal.ob.home.arpa' >> /etc/hosts"]
+- update-ca-certificates
 write_files:
 # The seed is only reachable over the network: without this, cloud-init
 # falls back to DHCP on every boot after the first one and never

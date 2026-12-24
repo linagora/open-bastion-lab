@@ -18,7 +18,6 @@ import pytest
 from pytest_bdd import given, parsers, then, when
 
 from open_bastion_tests.support import command
-from open_bastion_tests.support.lab import Lab, data
 from open_bastion_tests.support.llng import Llng
 from open_bastion_tests.support.openbao import (
     HA_CA_FILE,
@@ -47,9 +46,6 @@ SSHCA_PATH = "/usr/share/perl5/Lemonldap/NG/Portal/Plugins/SSHCA.pm"
 OPENBAO_KEY_ID = re.compile(r"@llng-\d+-[0-9a-f]{16}\Z")
 
 FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/=]+")
-
-# The address a guest reaches the host by, on libvirt's default network.
-LAB_BRIDGE = "192.168.122.1"
 
 
 def _bench(openbao: OpenBao | HaOpenBao) -> HaOpenBao:
@@ -133,60 +129,6 @@ def openbao_is_unavailable(openbao_paused: None) -> None:
     the next one signs again with the AppRole this one left untouched.
 
     """
-
-
-@given("the fleet resolves the portal by its bench name")
-def fleet_resolves_the_portal(lab: Lab) -> None:
-    """Give every guest the bench's portal name, at the host's bridge address.
-
-    The dev portal answers a name the lab's network already resolves; the
-    bench's name is not in the libvirt network, and a guest fetches the
-    metadata, the CA and the KRL from it while the play runs.
-
-    """
-    if signing() != "ha":
-        LOGGER.info("The dev portal answers a name the guests already resolve")
-        return
-    for machine in lab.machines():
-        result = lab.run_as_root(
-            machine,
-            f"grep -q '^{LAB_BRIDGE} portal.ob.home.arpa$' /etc/hosts || "
-            f"echo '{LAB_BRIDGE} portal.ob.home.arpa' >> /etc/hosts",
-        )
-        if not result.succeeded:
-            pytest.fail(
-                f"{machine.name} cannot resolve portal.ob.home.arpa: {result.stderr}",
-                pytrace=False,
-            )
-
-
-@given("the fleet trusts the bench's CA")
-def fleet_trusts_the_bench_ca(lab: Lab) -> None:
-    """Install the lab CA on every guest, as the bench's one trust anchor.
-
-    `ob-enroll` and `ob-krl-refresh` verify the portal's certificate, and the
-    portal is the bench's HTTPS frontend: the CA is the same file the host was
-    told to trust once (pki/README.md).
-
-    """
-    if signing() != "ha":
-        LOGGER.info("The dev portal is reached in clear: there is no CA to trust")
-        return
-    certificate = data("openbao-ha/pki/lab-ca.crt").read_text()
-    script = (
-        "install -d -m 0755 /usr/local/share/ca-certificates && "
-        "cat > /usr/local/share/ca-certificates/open-bastion-lab.crt <<'EOF'\n"
-        f"{certificate}"
-        "EOF\n"
-        "update-ca-certificates >/dev/null 2>&1\n"
-    )
-    for machine in lab.machines():
-        result = lab.run_as_root(machine, script)
-        if not result.succeeded:
-            pytest.fail(
-                f"cannot install the lab CA on {machine.name}: {result.stderr}",
-                pytrace=False,
-            )
 
 
 @given("the OpenBao cluster is running")

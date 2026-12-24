@@ -95,9 +95,12 @@ Hence the second file, and one command per situation: `up.sh` and `down.sh`.
 
 - The plugin tree under test, for any run that signs:
   `OBLAB_PLUGINS=<open-bastion>/llng/plugins`.
-- For the scenarios that deploy the fleet: libvirt, the package server, and
-  the guests' `/etc/hosts` — the suite writes `portal.ob.home.arpa` into it and
-  installs the CA on every guest before the play.
+- For the scenarios that deploy the fleet: libvirt and the package server. The
+  guests resolve `portal.ob.home.arpa` and trust the CA from their own seed —
+  every machine of the fleet boots that way —
+  `192.168.122.1 portal.ob.home.arpa` at the bridge address, and
+  `examples/openbao-ha/pki/lab-ca.crt` written into the trust store and
+  refreshed by the IMDS that serves the seed.
 
 ## Running it
 

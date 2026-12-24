@@ -17,8 +17,6 @@ Feature: Signing through OpenBao
 
   Background:
     Given the fleet "two-backends" is ready
-    And the fleet resolves the portal by its bench name
-    And the fleet trusts the bench's CA
     And the OpenBao cluster is running
     And the LLNG configuration is "lmConf-with-plugins-configured"
     And the portal signs its certificates with OpenBao
