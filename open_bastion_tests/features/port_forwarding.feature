@@ -16,6 +16,7 @@ Feature: Port forwarding through the bastion
   Background:
     Given the fleet "two-backends" is ready
     And the LLNG configuration is "lmConf-with-plugins-configured"
+    And the portal serves that configuration at the lab's address
     And the administrator generates the playbook with the "ob-builder-max-security-auto-enrolment" configuration
     And the administrator plays the generated playbook against the fleet
     Then the pam-access ssh rules are

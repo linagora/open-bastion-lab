@@ -11,6 +11,7 @@ Feature: The self-extracting installers for maximum security
   Background:
     Given the fleet "two-backends" is ready
     And the LLNG configuration is "lmConf-with-plugins-configured"
+    And the portal serves that configuration at the lab's address
     And user "pshark" has copied its SSH public key to "bastion-1"
     And user "pshark" has copied its SSH public key to "backend-2"
     And the administrator generates the installer of the bastion with the "ob-builder-max-security-auto-enrolment" configuration

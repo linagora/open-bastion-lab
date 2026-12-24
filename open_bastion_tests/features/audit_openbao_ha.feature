@@ -16,6 +16,7 @@ Feature: The auditor's OpenBao bench
   Background:
     Given the OpenBao cluster is running
     And the LLNG configuration is "lmConf-with-plugins-configured"
+    And the portal serves that configuration at the lab's address
     And the portal serves its manager at "manager.ob.home.arpa"
     And the portal signs its certificates with OpenBao
     Then the OpenBao cluster answers unsealed on its three nodes

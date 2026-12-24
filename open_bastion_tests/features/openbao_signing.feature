@@ -19,6 +19,7 @@ Feature: Signing through OpenBao
     Given the fleet "two-backends" is ready
     And the OpenBao cluster is running
     And the LLNG configuration is "lmConf-with-plugins-configured"
+    And the portal serves that configuration at the lab's address
     And the portal signs its certificates with OpenBao
     And the administrator generates the playbook with the "ob-builder-max-security-auto-enrolment" configuration
     And the administrator plays the generated playbook against the fleet

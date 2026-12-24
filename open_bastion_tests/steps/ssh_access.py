@@ -4,6 +4,7 @@ import re
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from open_bastion_tests.support.lab import (
 )
 from open_bastion_tests.support.infrastructure import config, lab as selected_lab
 from open_bastion_tests.support.llng import Llng, Session
+from open_bastion_tests.support.openbao import https_portal_configuration
 from open_bastion_tests.support.deployment import (
     Administrator,
     Play,
@@ -39,6 +41,8 @@ from open_bastion_tests.support.ssh import (
     User,
     revocation_list,
 )
+
+LOGGER = logging.getLogger(__name__)
 
 CA_KEY = "/etc/ssh/open-bastion_ca.pub"
 SESSIONS = "/var/lib/open-bastion/sessions"
@@ -92,6 +96,30 @@ def fleet_is_ready(name: str, labs: Labs, request: pytest.FixtureRequest) -> Lab
         pytest.fail(str(error), pytrace=False)
     lab.forget_authorizations()
     return lab
+
+
+@given("the portal serves that configuration at the lab's address")
+def portal_serves_the_lab_address(llng: Llng, module_dir: Path) -> None:
+    """Adapt the configuration the portal imported to the address it answers on.
+
+    The exports under `examples/llng` are one clear-text deployment: `portal`,
+    `domain`, `oidcServiceMetaDataIssuer`, `https` and `securedCookie` describe
+    `auth.example.com`. A lab that terminates TLS at its proxy answers on a
+    name of its own, and LLNG keys its request policy by that name: an
+    authenticated request it holds no rules for is refused ("VirtualHost … has
+    no configuration"), a 403 on every page, `/device` included. So the file is
+    adapted once for such a lab, under a name of its own — a step that names a
+    configuration imports exactly that one, and this step says what it derives.
+
+    """
+    source = llng.config_file
+    if source is None:
+        pytest.fail("no LLNG configuration was imported to adapt", pytrace=False)
+    if llng.ca_file is None:
+        LOGGER.info("%s already names the clear-text lab", source)
+        return
+    target = module_dir / "llng" / f"{source.stem}-tls.json"
+    llng.restore(https_portal_configuration(source, target, portal_url=llng.portal_url))
 
 
 @given(parsers.re(r'the LLNG configuration is "(?P<name>[^"]+)"'))
