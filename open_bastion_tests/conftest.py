@@ -563,18 +563,26 @@ def user_ssh_config(scenario_dir: Path, local_user_home: Path) -> Path:
     """
     scenario_keys = scenario_dir / "ssh" / ".ssh"
     copied_keys = local_user_home / ".ssh"
-    path = scenario_dir / "ssh_config"
-    path.write_text(
-        data("ssh_config")
-        .read_text()
-        .replace(
-            'IdentityFile "~/.ssh/id_%r"',
-            f'IdentityFile "{scenario_keys}/id_%r"\n    '
-            f'IdentityFile "{copied_keys}/id_%r"',
-        )
-        .replace(
-            'UserKnownHostsFile "~/.ssh/known_hosts"',
-            f'UserKnownHostsFile "{scenario_keys}/known_hosts"',
-        )
+    # The template is written for a human deployment, where the keys are
+    # `~/.ssh/id_oblab_<user>`: match those lines by shape, not by a literal
+    # that has to stay in step with the example. It did not: the example
+    # renamed its keys, the substitution stopped matching, and ssh fell back
+    # to whatever the operator keeps in their own `~/.ssh` — a guest then
+    # refused a key that was never the scenario's.
+    template = data("ssh_config").read_text()
+    template = re.sub(
+        r"^(\s*)IdentityFile\s+.*$",
+        rf'\g<1>IdentityFile "{scenario_keys}/id_%r"\n'
+        rf'\g<1>IdentityFile "{copied_keys}/id_%r"',
+        template,
+        flags=re.MULTILINE,
     )
+    template = re.sub(
+        r"^(\s*)UserKnownHostsFile\s+.*$",
+        rf'\g<1>UserKnownHostsFile "{scenario_keys}/known_hosts"',
+        template,
+        flags=re.MULTILINE,
+    )
+    path = scenario_dir / "ssh_config"
+    path.write_text(template)
     return path
