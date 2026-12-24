@@ -40,7 +40,7 @@ from open_bastion_tests.support.infrastructure import (
     needs_of,
     unmet,
 )
-from open_bastion_tests.support.llng import ADMIN_USER, COMPOSE_PROFILES, Llng, Session
+from open_bastion_tests.support.llng import ADMIN_USER, Llng, Session
 from open_bastion_tests.support.deployment import (
     Administrator,
     LOCAL,
@@ -302,23 +302,6 @@ def plugin_override(work_dir: Path) -> Path | None:
     return override
 
 
-def compose_down_command(llng: Llng) -> str:
-    """The command that frees the portal's project, override and profiles in.
-
-    A service started behind a compose profile is only removed when `down`
-    is given that profile, so the command names them all; the bench's file is
-    named too, because its services live in the same project.
-
-    """
-    files = f"-f {llng.compose_file}"
-    if llng.bench_compose_file is not None:
-        files += f" -f {llng.bench_compose_file}"
-    if llng.override is not None:
-        files += f" -f {llng.override}"
-    profiles = " ".join(f"--profile {profile}" for profile in COMPOSE_PROFILES)
-    return f"docker compose {files} {profiles} down -v"
-
-
 def _llng_for_the_lab(work_dir: Path) -> Llng:
     """The portal as the selected lab serves it.
 
@@ -351,8 +334,7 @@ def llng(request: pytest.FixtureRequest, work_dir: Path) -> Iterator[Llng]:
     if running:
         pytest.fail(
             f"The LLNG compose project is already running ({', '.join(running)}): "
-            f"clean the environment up with\n"
-            f"  {compose_down_command(llng)}",
+            f"free it with `ob-lab -l {lab()} delete`",
             pytrace=False,
         )
 
@@ -360,7 +342,7 @@ def llng(request: pytest.FixtureRequest, work_dir: Path) -> Iterator[Llng]:
     yield llng
     llng.save_logs(work_dir / "llng.log")
     if request.session.testsfailed:
-        _keep_lab(request, compose_down_command(llng))
+        _keep_lab(request, f"ob-lab -l {lab()} delete")
     else:
         llng.down()
 

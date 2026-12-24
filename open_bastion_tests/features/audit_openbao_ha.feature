@@ -16,7 +16,7 @@ Feature: The auditor's OpenBao bench
   Background:
     Given the OpenBao cluster is running
     And the LLNG configuration is "lmConf-with-plugins-configured"
-    And the portal serves its manager at "manager.home.arpa"
+    And the portal serves its manager at "manager.ob.home.arpa"
     And the portal signs its certificates with OpenBao
     Then the OpenBao cluster answers unsealed on its three nodes
 
@@ -58,4 +58,4 @@ Feature: The auditor's OpenBao bench
     Then the session cookie of "dwho" carries "Secure"
 
   Scenario: The manager answers behind the same TLS frontend
-    Then the portal's manager answers at "manager.home.arpa"
+    Then the portal's manager answers at "manager.ob.home.arpa"
