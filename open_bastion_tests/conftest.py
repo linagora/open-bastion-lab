@@ -149,7 +149,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         kept = session.config.stash.get(KEPT_LAB_KEY, [])
         if kept:
             print("The lab was left running; free it with:")
-            for cleanup in kept:
+            for cleanup in dict.fromkeys(kept):
                 print(f"  {cleanup}")
 
 
@@ -260,11 +260,15 @@ def labs(
     """
     labs = Labs(maintainer_key)
     yield labs
-    for name, lab in labs.labs.items():
-        if request.session.testsfailed:
-            _keep_lab(request, f"ob-lab -l {name} delete")
-        else:
-            lab.delete()
+    if request.session.testsfailed:
+        # One verb frees everything: the selected lab borrows the fleet its
+        # declaration names, and the compose project is one whatever the lab —
+        # naming the *fleet* lab (`two-backends`) leaves the containers, since
+        # that declaration declares no `[services]` to free.
+        _keep_lab(request, f"ob-lab -l {lab()} delete")
+        return
+    for fleet in labs.labs.values():
+        fleet.delete()
 
 
 def plugin_override(work_dir: Path) -> Path | None:
