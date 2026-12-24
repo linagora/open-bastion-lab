@@ -217,10 +217,11 @@ ansible`. To run a single one, with the steps as they execute:
 ```bash
 TEST_PATH=open_bastion_tests/tests/test_ansible_playbook_maximum_security.py
 SCENARIO=test_bastion_access_removed
-pytest --gherkin-terminal-reporter \
-       -vv \
-       --log-cli-level="INFO" \
-       "${TEST_PATH}::${SCENARIO}"
+OBLAB=two-backends-llng-openbao-ha pytest \
+                                   --gherkin-terminal-reporter \
+                                   -vv \
+                                   --log-cli-level="INFO" \
+                                   "${TEST_PATH}::${SCENARIO}"
 ```
 
 Add `-x` to stop at the first failing test (`--maxfail=N` to stop after N
