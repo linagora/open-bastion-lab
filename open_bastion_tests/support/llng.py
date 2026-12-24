@@ -464,7 +464,15 @@ class Llng:
         raise LlngError(f"{url} never served a complete JWKS")
 
     def _wait_for_portal(self) -> None:
-        """Wait for the portal to answer again after a restart."""
+        """Wait for the portal to answer again after a restart.
+
+        A restart is not instant, and a portal serving a configuration that
+        does not know the address it is asked on answers 403 — which reads as
+        no answer too. Say which one happened: "never answered" sent a reader
+        after a start-up race when the portal had been up all along.
+
+        """
+        last = "no attempt"
         for _ in range(PORTAL_TRIES):
             try:
                 with urllib.request.urlopen(
@@ -472,10 +480,13 @@ class Llng:
                 ) as response:
                     if response.status == 200:
                         return
+                    last = f"answered {response.status}"
             except urllib.error.URLError as e:
-                LOGGER.debug("%s is not ready: %s", self.portal_url, e)
+                last = str(e)
             time.sleep(1)
-        raise LlngError(f"{self.portal_url} never answered after a restart")
+        raise LlngError(
+            f"{self.portal_url} did not answer 200 in {PORTAL_TRIES} seconds: {last}"
+        )
 
     def login(self, user: str) -> Session | None:
         """Open a session on the portal, or return None when the user has none.
