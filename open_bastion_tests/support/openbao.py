@@ -47,6 +47,21 @@ HA_NODES = ("openbao-1", "openbao-2", "openbao-3")
 HA_NETWORK = "open-bastion-lab_default"
 HA_PORTAL_URL = "https://portal.ob.home.arpa"
 HA_MANAGER_NAME = "manager.ob.home.arpa"
+
+
+def issue_the_leaves(pki: Path) -> None:
+    """Issue the leaf certificates the bench's containers mount.
+
+    Runtime artefacts, written at every start: compose cannot mount what does
+    not exist, so they are issued before the project is brought up — by this
+    module and by the portal's fixture alike.
+
+    """
+    leaves = command.run([str(pki / "issue.sh")])
+    if leaves.returncode != 0:
+        raise RuntimeError(f"cannot issue the leaves:\n{leaves.stderr}")
+
+
 # Where the bench's provisioner leaves the AppRole and the CA it generated.
 HA_STATE = "/state"
 HA_SECRET_ID_PATH = "/run/openbao/secret-id"
@@ -303,12 +318,11 @@ class HaOpenBao:
 
         The leaves are runtime artefacts: they are written at every `up`, and
         the bind mounts of the nodes and the LB need them to exist before the
-        containers are created.
+        containers are created. The portal's fixture issues them for the same
+        reason, before it brings the project up.
 
         """
-        leaves = command.run([str(self.pki / "issue.sh")])
-        if leaves.returncode != 0:
-            raise RuntimeError(f"cannot issue the leaves:\n{leaves.stderr}")
+        issue_the_leaves(self.pki)
         self._compose("up", "-d")
         self._wait_for_provisioner()
         self.wait_for_cluster()

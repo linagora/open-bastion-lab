@@ -53,6 +53,7 @@ from open_bastion_tests.support.openbao import (
     HA_PORTAL_URL,
     HaOpenBao,
     OpenBao,
+    issue_the_leaves,
     signing,
 )
 from open_bastion_tests.support.ssh import ServiceAccount, User
@@ -342,6 +343,11 @@ def llng(request: pytest.FixtureRequest, work_dir: Path) -> Iterator[Llng]:
             pytrace=False,
         )
 
+    if llng.bench_compose_file is not None:
+        # The bench's containers mount leaf certificates that are runtime
+        # artefacts, and naming its file is what puts the load balancer on 443:
+        # compose cannot mount or start what does not exist.
+        issue_the_leaves(llng.bench_compose_file.parent / "pki")
     llng.up()
     yield llng
     llng.save_logs(work_dir / "llng.log")

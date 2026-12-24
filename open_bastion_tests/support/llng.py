@@ -278,7 +278,21 @@ class Llng:
         return [line for line in result.stdout.split() if line]
 
     def up(self) -> None:
+        """Bring the project up: the portal, and the bench that serves it.
+
+        A lab that terminates TLS at the bench's load balancer answers on its
+        own address only through it, and the bench's file is also what gives
+        the portal its `SSODOMAIN` and `PORTAL`. Naming it here, rather than
+        leaving it to the fixture of whichever feature happens to sign: a
+        feature that imports a configuration without signing waited sixty
+        seconds on a refused connection, the bench having never been started.
+
+        """
         self._compose("up", "-d", "--wait")
+        if self.bench_compose_file is not None:
+            # The provisioner initializes the cluster once, unseals the nodes
+            # and writes the AppRole the portal reads: as `up.sh` waits for it.
+            self._compose("wait", "provisioner")
         # The SSH CA plugin writes the revocation list as www-data.
         self._exec(
             "install", "-d", "-o", "www-data", "-g", "www-data", CONTAINER_SSH_DIR
@@ -676,6 +690,8 @@ class Llng:
         self, *args: str, stdin: str | None = None
     ) -> subprocess.CompletedProcess[str]:
         files = ["-f", str(self.compose_file)]
+        if self.bench_compose_file is not None:
+            files += ["-f", str(self.bench_compose_file)]
         if self.override is not None:
             files += ["-f", str(self.override)]
         result = command.run(["docker", "compose", *files, *args], stdin=stdin)
