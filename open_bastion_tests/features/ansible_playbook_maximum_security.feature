@@ -7,13 +7,13 @@ Feature: Ansible playbook for maximum security
   bastion, which vouches for them.
 
   Background:
-    Given the fleet "three-backends" is ready
+    Given the fleet "two-backends" is ready
     And the LLNG configuration is "lmConf-with-plugins-configured"
     And the portal serves that configuration at the lab's address
     And user "pshark" has copied its SSH public key to "bastion-1"
     And user "pshark" has copied its SSH public key to "backend-2"
     And the administrator generates the playbook with the "ob-builder-max-security-auto-enrolment" configuration
-    And the administrator plays the generated playbook against the fleet, backend-3 excluded
+    And the administrator plays the generated playbook against the fleet
     Then the pam-access ssh rules are
       """
       bastion: $uid eq "dwho" or $uid eq "rtyler" or $uid eq "msmith"
