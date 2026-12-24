@@ -11,7 +11,7 @@ Feature: Port forwarding through the bastion
   forwarded channel is not a session, so session recording holds nothing
   of it. The portal rule the user passes to open a session is the only
   control on the way — the login behind the channel is what it authorizes
-  and what it audits..
+  and what it audits.
 
   Background:
     Given the fleet "two-backends" is ready
