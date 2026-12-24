@@ -12,11 +12,11 @@ LOGGER = logging.getLogger(__name__)
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ob-lab")
     parser.add_argument(
-        "-f",
-        "--fleet",
+        "-l",
+        "--lab",
         type=str,
         default="",
-        help="fleet to deploy, optional",
+        help="lab to deploy (default: the `lab` of the user configuration)",
     )
     parser.add_argument(
         "-d",
@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.debug == True:
         logging.basicConfig(level=logging.DEBUG)
 
-    config: Config = load_config(fleet=args.fleet)
+    config: Config = load_config(lab=args.lab)
     if args.examples:
         config.examples = args.examples
 

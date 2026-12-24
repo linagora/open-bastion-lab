@@ -43,11 +43,6 @@ Feature: Signing through OpenBao
     When user "rtyler" hops from "bastion-1" to "backend-2" through SSH
     Then the result is success
 
-  # The hop is the path where the portal holds no CA private key at all, so a
-  # plugin that still looked for one would answer 500 before sshd ever saw a
-  # certificate: reaching the backend proves the backend's signing step went
-  # through OpenBao as well.
-
   Scenario: A revoked OpenBao certificate is refused once the list is refreshed
     Given user "msmith" has signed its SSH public key
     When user "msmith" tries to connect to "bastion-1" through SSH
@@ -70,11 +65,6 @@ Feature: Signing through OpenBao
     When user "msmith" tries to connect to "bastion-1" through SSH
     Then the result is success
 
-  # OpenBao sits on the path of every login: the account stage of PAM asks
-  # the portal, and with no cached authorization to answer from, a login to
-  # the bastion is refused before ob-ssh can ask for a certificate. The
-  # certificate the user holds does not change that: sshd accepts it, the
-  # account stage is what says no.
   Scenario: The bastion refuses a login while the portal is unavailable
     Given user "rtyler" has signed its SSH public key
     And the administrator drops the authorization cache of the fleet

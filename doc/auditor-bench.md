@@ -110,7 +110,7 @@ Start the bench and smoke-test it:
 
 `up.sh` names both files — the portal's first, the bench's second — because
 compose resolves the bench's host paths against the first file's directory.
-`ob-lab -f two-backends-llng-openbao-ha up` runs the same entry point for the
+`ob-lab -l two-backends-llng-openbao-ha up` runs the same entry point for the
 labs that declare the bench.
 
 `smoke.sh` asserts the three nodes are unsealed, the load balancer answers over
@@ -189,7 +189,7 @@ The bench lives in the portal's compose project, so one command frees both:
 ./examples/openbao-ha/down.sh
 ```
 
-Then, if the fleet ran: `uv run ob-lab -f two-backends delete`.
+Then, if the fleet ran: `uv run ob-lab -l two-backends delete`.
 
 `down` without the profiles leaves the bench's containers behind, and the next
 run's "project already running" guard fires. `down -v` also removes the

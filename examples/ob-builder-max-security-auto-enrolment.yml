@@ -61,7 +61,7 @@ sign_with: ""
 service_accounts:
   - name: "maintainer"
     # Empty: the tests write the path of the key they generated here.
-    public_key_file: ""
+    public_key_file: ../../../.ssh/id_oblab_maintainer.pub
     sudo_allowed: true
     sudo_nopasswd: true
     home: "/home/maintainer"

@@ -2,21 +2,21 @@
 
 Host bastion-1
     HostName 192.168.122.2
-    IdentityFile "~/.ssh/id_%r"
+    IdentityFile "~/.ssh/id_oblab_%r"
     IdentitiesOnly yes
     StrictHostKeyChecking accept-new
     UserKnownHostsFile "~/.ssh/known_hosts"
 
 Host backend-1
     HostName 192.168.122.66
-    IdentityFile "~/.ssh/id_%r"
+    IdentityFile "~/.ssh/id_oblab_%r"
     IdentitiesOnly yes
     StrictHostKeyChecking accept-new
     UserKnownHostsFile "~/.ssh/known_hosts"
 
 Host backend-2
     HostName 192.168.122.67
-    IdentityFile "~/.ssh/id_%r"
+    IdentityFile "~/.ssh/id_oblab_%r"
     IdentitiesOnly yes
     StrictHostKeyChecking accept-new
     UserKnownHostsFile "~/.ssh/known_hosts"

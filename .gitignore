@@ -14,6 +14,8 @@ __pycache__
 /examples/oidc-public.pem
 /examples/ssh-ca.key
 /examples/ssh-ca.pub
+/examples/id_maintainer.key
+/examples/id_maintainer.pub
 
 # testing unreleased LLNG plugin code
 /examples/docker-compose.override.yml
@@ -22,3 +24,12 @@ __pycache__
 # CA itself is committed on purpose (see pki/README.md).
 /examples/openbao-ha/pki/leaves/
 /examples/openbao-ha/pki/lab-ca.srl
+
+# Editor artefacts
+#*#
+.#*
+
+# The bench configuration rendered by serve-llng.sh: the role_id and the CA
+# public key are made afresh at every up.
+/examples/openbao-ha/lmConf.json
+/examples/openbao-ha/ca-public-key.pem

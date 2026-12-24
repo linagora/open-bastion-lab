@@ -42,7 +42,7 @@ def lab() -> str:
 @cache
 def config() -> Config:
     """What the selected lab declares."""
-    return load_config(fleet=lab())
+    return load_config(lab=lab())
 
 
 @cache

@@ -262,7 +262,7 @@ def labs(
     yield labs
     for name, fleet in labs.fleets.items():
         if request.session.testsfailed:
-            _keep_lab(request, f"ob-lab -f {name} delete")
+            _keep_lab(request, f"ob-lab -l {name} delete")
         else:
             fleet.delete()
 

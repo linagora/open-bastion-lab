@@ -107,7 +107,7 @@ class Fleet:
 
     def __init__(self, name: str, key: Path):
         self.name = name
-        self.config = load_config(fleet=name)
+        self.config = load_config(lab=name)
         self.key = key
         # The guests are given the key of the tests on top of the ones the
         # configuration of the lab declares, if any.
@@ -320,7 +320,7 @@ class Labs:
             if existing:
                 raise RuntimeError(
                     f"Machines {', '.join(existing)} already exist: free the lab "
-                    f"with `ob-lab -f {name} delete` before running the tests"
+                    f"with `ob-lab -l {name} delete` before running the tests"
                 )
             fleet.start()
             fleet.wait_for_cloud_init()

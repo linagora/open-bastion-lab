@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from platformdirs import user_config_path, user_data_path
-from typing import cast, Any
+from typing import Any
 
 import dataclasses
 import logging
@@ -108,8 +108,9 @@ class Services:
 
 @dataclass
 class Config:
-    # initialized through user config file or command line
-    fleet: str
+    # The name of the lab this run is given — a directory under data/labs/.
+    # Initialized through the user configuration file or the command line.
+    lab: str
 
     # initialized through user config file
     authorized_keys: list[str] = field(default_factory=list)
@@ -158,14 +159,14 @@ def _raw_user_config() -> dict[str, Any]:
         return tomllib.load(f)
 
 
-def _lab_config(fleet: str) -> Traversable:
-    path = files("open_bastion_lab") / "data" / "labs" / fleet / CONFIG_FILENAME
+def _lab_config(lab: str) -> Traversable:
+    path = files("open_bastion_lab") / "data" / "labs" / lab / CONFIG_FILENAME
     if not path.is_file():
-        raise RuntimeError(f"No lab with name {fleet}: {path} does not exist")
+        raise RuntimeError(f"No lab with name {lab}: {path} does not exist")
     return path
 
 
-def load_config(*, fleet: str) -> Config:
+def load_config(*, lab: str = "") -> Config:
     """Returns the configuration read from user and lab configuration files.
 
     A variant lab names the base fleet its hosts come from
@@ -177,33 +178,34 @@ def load_config(*, fleet: str) -> Config:
 
     raw = _raw_user_config()
 
-    fleet = fleet if len(fleet) > 0 else cast(str, raw.get("fleet", ""))
-    if len(fleet) == 0:
-        raise RuntimeError("Missing fleet name")
+    lab = lab or str(raw.get("lab", ""))
+    if not lab:
+        path = user_config_path(APP_NAME, APP_AUTHOR) / CONFIG_FILENAME
+        raise RuntimeError(f"No lab named: pass --lab, or set `lab` in {path}")
 
-    lab = tomllib.loads(_lab_config(fleet).read_text())
-    hosts = lab.get("hosts") or {}
+    declaration = tomllib.loads(_lab_config(lab).read_text())
+    hosts = declaration.get("hosts") or {}
     base = hosts.get("fleet")
     if base:
-        if base == fleet:
-            raise RuntimeError(f"{fleet}: [hosts] fleet names itself")
+        if base == lab:
+            raise RuntimeError(f"{lab}: [hosts] fleet names itself")
         base_hosts = tomllib.loads(_lab_config(base).read_text()).get("hosts") or {}
         if base_hosts.get("fleet"):
             raise RuntimeError(
-                f"{fleet}: [hosts] fleet = {base}, which names a base of its own:"
+                f"{lab}: [hosts] fleet = {base}, which names a base of its own:"
                 " follow one level only"
             )
-        lab["hosts"] = base_hosts
+        declaration["hosts"] = base_hosts
         hosts = base_hosts
     if not hosts:
-        raise RuntimeError(f"{fleet}: no [hosts] table")
+        raise RuntimeError(f"{lab}: no [hosts] table")
 
-    raw["fleet"] = fleet
-    raw.update(lab)
-    raw["hosts_fleet"] = base or fleet
+    raw["lab"] = lab
+    raw.update(declaration)
+    raw["hosts_fleet"] = base or lab
 
     config = Config.from_any_keywords(**raw)
     LOGGER.debug(
-        "Lab %s: hosts from %s, services %s", fleet, config.hosts_fleet, config.services
+        "Lab %s: hosts from %s, services %s", lab, config.hosts_fleet, config.services
     )
     return config

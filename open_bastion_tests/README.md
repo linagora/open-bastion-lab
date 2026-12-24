@@ -1,14 +1,15 @@
 # open-bastion-tests
 
 Functional tests of [open-bastion](https://github.com/linagora/open-bastion) against the infrastructure
-[open-bastion-lab](../README.md) answers to the question: does the deployment flow
-actually produce a working fleet?.
+[open-bastion-lab](../README.md) answers to the question: does the deployment
+flow actually produce a working fleet?.
 
 It's not a substitute for the docker based suite coming with
 `open-bastion` sources.
 
 The organisation is [pytest-bdd](https://pytest-bdd.readthedocs.io/en/stable/) scenarios in [features](./features), the tests
-binding them in [tests](./tests), the steps implementing them in [steps](./steps), and
+binding them in [tests](./tests), the steps implementing them in
+[steps](./steps), and
 the files they need — inventories, ob-builder configurations, the portal's
 configuration — in [examples](../examples), which the demos use too.
 
@@ -22,10 +23,19 @@ OBLAB=two-backends-llng-openbao-ha pytest
 
 `OBLAB` is mandatory and names the lab to use — one small file under
 `src/open_bastion_lab/data/labs/` that says how many machines the fleet has,
-which portal runs, whether it is served over HTTPS, where the SSH CA key is
-kept and where the packages come from. The labs are listed in [the
-README](../README.md#automatic-functional-tests); a test that cannot run on the
-one you chose is skipped, and the reason says what it needed.
+which portal runs, whether it is served over HTTPS, how many OpenBao nodes run
+(none, one, or three), and where the packages come from. How the portal ends up
+signing is the run's business: with no OpenBao it imports the configuration as
+it stands, with OpenBao it moves the private key into the cluster. The labs are
+listed in [the README](../README.md#the-labs).
+
+A test that cannot run on the lab you chose is skipped, and the reason says what
+it needed. Nothing is created for a skipped test, so a run without machines
+already tells you what a real one would do:
+
+```bash
+OBLAB=two-backends pytest --collect-only -q
+```
 
 On top of what the lab needs ([Pre-requisites](../README.md#pre-requisites)):
 
@@ -43,17 +53,16 @@ On top of what the lab needs ([Pre-requisites](../README.md#pre-requisites)):
   ```
 
   When the lab serves the portal over HTTPS, the host also calls it at
-  `127.0.0.1 portal.ob.home.arpa` and `manager.ob.home.arpa`, and needs the lab CA in
-  its system trust store — both are set up once, in [If the portal is served
-  over HTTPS](../README.md#if-the-portal-is-served-over-https);
+  `127.0.0.1 portal.ob.home.arpa` and `manager.ob.home.arpa`, and needs the
+  lab CA in its system trust store — both are set up once, in [If the portal
+  is served over HTTPS](../README.md#if-the-portal-is-served-over-https);
 
 The tests take the lab over, so the environment has to be free:
 
-* the fleet must not exist, free it with `ob-lab -f <lab> delete`;
-* the `open-bastion-lab` compose project must not be running, clean it up
-  with `ob-lab -f <lab> down` (or `docker compose -f
+* neither the fleet nor the `open-bastion-lab` compose project may exist:
+  `ob-lab -l <lab> delete` frees both, and `docker compose -f
   examples/llng/docker-compose.yml -f examples/openbao-ha/docker-compose.yml
-  --profile openbao down -v`);
+  --profile openbao down -v` is what it runs;
 * port 80 of the host serves the LLNG container of a lab without TLS, port 443
   the bench's proxy of a lab with it, so stop any other portal;
 

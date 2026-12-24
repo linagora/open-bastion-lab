@@ -74,7 +74,7 @@ class Services:
     def up(self, override: Path | None = None) -> int:
         """Bring the declared services up, and wait for them to answer."""
         if not self.config.services.portal:
-            LOGGER.info("Lab %s declares no services", self.config.fleet)
+            LOGGER.info("Lab %s declares no services", self.config.lab)
             return 0
         if self.config.services.bench:
             # The bench's entry point issues the leaf certificates the nodes
@@ -92,7 +92,7 @@ class Services:
         """
         if not self.config.services.portal:
             return 0
-        print(f"Freeing the compose project of {self.config.fleet}", flush=True)
+        print(f"Freeing the compose project of {self.config.lab}", flush=True)
         files = ["-f", str(self.examples / PORTAL_COMPOSE)]
         if (self.examples / BENCH_COMPOSE).is_file():
             files += ["-f", str(self.examples / BENCH_COMPOSE)]

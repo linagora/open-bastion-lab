@@ -59,7 +59,9 @@ class InstanceMetadataServer:
     _seeded: defaultdict[str, SeedCollect]
 
     def __init__(self, config: Config):
-        self.fleet = config.fleet
+        # The seeds live under the fleet's name, not the lab's: `[hosts] fleet`
+        # is what a variant lab borrows when it names a base.
+        self.fleet = config.hosts_fleet
         self.authorized_keys = config.authorized_keys
         self.host = "0.0.0.0"
         # listen on all interfaces, don't use config.imds_host

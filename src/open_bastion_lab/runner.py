@@ -18,17 +18,15 @@ from open_bastion_lab.virt import LibvirtProxy
 
 DEFAULT_SNAPSHOT = "lab"
 
-# The machine commands, and the ones that take the whole lab: its machines
+# The machine commands, plus the ones that take the whole lab: its machines
 # and the containers its config.toml declares.
 COMMANDS = [
     "check",
     "create",
     "delete",
-    "down",
     "restore",
     "snapshot",
     "start",
-    "status",
     "stop",
     "up",
 ]
@@ -38,9 +36,6 @@ COMMANDS = [
 # brought back, and the containers have volumes instead.
 MACHINE_ONLY = ("create", "snapshot", "restore")
 
-# `check` and `status` say the same thing, and `delete` and `down` do the same
-# thing: what exists, in both worlds, so that `up` ends on the lines you would
-# have asked for by hand, and no pair of verbs can free half a lab.
 LAB_COMMANDS = tuple(command for command in COMMANDS if command not in MACHINE_ONLY)
 
 
@@ -101,7 +96,7 @@ async def _report(
 async def _run_lab(name: str, config: Config, hypervisor: HypervisorProxy) -> int:
     """Bring up, free, start, stop or describe machines and containers alike."""
     services = Services(config=config)
-    if name in ("check", "status"):
+    if name == "check":
         return await _report(config, hypervisor, services)
     if name == "up":
         status = await _run_machines("create", config, hypervisor)
@@ -111,16 +106,13 @@ async def _run_lab(name: str, config: Config, hypervisor: HypervisorProxy) -> in
     if name == "start":
         status = await _run_machines("start", config, hypervisor)
         return status | services.start() | await _report(config, hypervisor, services)
-    if name in ("stop", "delete", "down"):
-        # The containers go first: they are what the machines are deployed
-        # against, and what is freed must not be what is still needed.
-        action = services.down if name != "stop" else services.stop
-        status = action()
-        status |= await _run_machines(
-            "stop" if name == "stop" else "delete", config, hypervisor
-        )
-        return status | await _report(config, hypervisor, services)
-    raise RuntimeError(f"Not yet implemented, {name}")
+    # The containers go first: they are what the machines are deployed against,
+    # and what is freed must not be what is still needed.
+    status = services.stop() if name == "stop" else services.down()
+    status |= await _run_machines(
+        "stop" if name == "stop" else "delete", config, hypervisor
+    )
+    return status | await _report(config, hypervisor, services)
 
 
 async def run(name: str, config: Config, snapshot: str = DEFAULT_SNAPSHOT) -> int:
