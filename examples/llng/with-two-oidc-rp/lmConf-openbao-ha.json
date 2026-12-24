@@ -23,7 +23,7 @@
           "logo": "bookmark.png",
           "name": "SSH access",
           "tooltip": "Generate SSH certificates granting access to the protected zones",
-          "uri": "http://auth.example.com/ssh"
+          "uri": "https://portal.ob.home.arpa/ssh"
         },
         "order": 2,
         "type": "application"
@@ -35,7 +35,7 @@
           "logo": "thumbnail.png",
           "name": "PAM access",
           "tooltip": "Generate LLNG token for sudo or ssh",
-          "uri": "http://auth.example.com/pam"
+          "uri": "https://portal.ob.home.arpa/pam"
         },
         "order": 3,
         "type": "application"
@@ -50,7 +50,7 @@
           "display": "auto",
           "logo": "configure.png",
           "name": "WebSSO Manager",
-          "uri": "http://manager.example.com/manager.html"
+          "uri": "https://manager.ob.home.arpa/manager.html"
         },
         "order": 5,
         "type": "application"
@@ -61,7 +61,7 @@
           "display": "auto",
           "logo": "database.png",
           "name": "Notifications Explorer",
-          "uri": "http://manager.example.com/notifications.html"
+          "uri": "https://manager.ob.home.arpa/notifications.html"
         },
         "order": 6,
         "type": "application"
@@ -73,7 +73,7 @@
           "display": "auto",
           "logo": "database.png",
           "name": "Sessions Explorer",
-          "uri": "http://manager.example.com/sessions.html"
+          "uri": "https://manager.ob.home.arpa/sessions.html"
         },
         "order": 7,
         "type": "application"
@@ -88,7 +88,7 @@
           "display": "on",
           "logo": "help.png",
           "name": "Local documentation",
-          "uri": "http://manager.example.com/doc/"
+          "uri": "https://manager.ob.home.arpa/doc/"
         },
         "order": 9,
         "type": "application"

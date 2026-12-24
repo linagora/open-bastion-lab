@@ -216,9 +216,11 @@ else.
 - The portal's init rewrites `domain` and `portal` from `SSODOMAIN`/`PORTAL`
   at every container start, so the bench's compose file sets them; otherwise a
   restart reverts the configuration to `example.com`.
-- The image's nginx vhosts are fixed to `*.example.com`, and an unknown Host
-  falls through to the portal vhost: `manager.ob.home.arpa` is added to the
-  manager vhost at `up` (`Llng.serve_manager`).
+- The image's nginx vhosts are templated on `__DNSDOMAIN__`, which the init
+  fills from `SSODOMAIN`: the manager vhost already answers
+  `manager.ob.home.arpa`, and an unknown Host would fall through to the portal.
+  `Llng.serve_manager` appends the name a *feature* names, which is not the
+  bench's.
 - The LB is in HTTP mode on 8200 and **keeps redirects away from the plugin**:
   only the active node passes the health check (`/v1/sys/health`, 429 on a
   standby, 503 on a sealed node), so the standbys are not in the rotation; a
